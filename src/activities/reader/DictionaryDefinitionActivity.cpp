@@ -522,6 +522,11 @@ bool DictionaryDefinitionActivity::dictionaryCreateClippingButtonContains(const 
          y < buttonY + kDictionarySwitchTouchHeight;
 }
 
+bool DictionaryDefinitionActivity::closeButtonContains(const int x, const int y) const {
+  const Rect r = closeButtonRect_;
+  return r.width > 0 && x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
 bool DictionaryDefinitionActivity::modalContains(const int x, const int y) const {
   const int frameThickness = UITheme::getInstance().getMetrics().popupFrameThickness;
   return x >= modalX_ - frameThickness && x < modalX_ + modalWidth_ + frameThickness && y >= modalY_ - frameThickness &&
@@ -1215,7 +1220,13 @@ void DictionaryDefinitionActivity::loop() {
   int modalTouchX = 0;
   int modalTouchY = 0;
   if (hasModalBackground() && mappedInput.hasTouch() && !controller.requiresBackgroundRedrawAfterOverlay() &&
-      mappedInput.wasScreenTapped(modalTouchX, modalTouchY) && !modalContains(modalTouchX, modalTouchY)) {
+      mappedInput.wasScreenTapped(modalTouchX, modalTouchY) &&
+      (!modalContains(modalTouchX, modalTouchY) || closeButtonContains(modalTouchX, modalTouchY))) {
+    DictUtils::cancelAndFinish(*this);
+    return;
+  }
+  if (!hasModalBackground() && mappedInput.hasTouch() && mappedInput.wasScreenTapped(modalTouchX, modalTouchY) &&
+      closeButtonContains(modalTouchX, modalTouchY)) {
     DictUtils::cancelAndFinish(*this);
     return;
   }
@@ -1526,6 +1537,24 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   }
 
   int titleRight = headerRect.x + headerRect.width;
+#if CROSSINK_APP_CAP_TOUCH
+  // Fork: small X at the right end of the header row; tap target is larger than the glyph.
+  closeButtonRect_ = Rect{0, 0, 0, 0};
+  if (mappedInput.hasTouch() && !isWordSelectMode) {
+    const int glyph = std::max(12, std::min(titleLineHeight, 22) - 4);
+    const int rowRight = hasModalBackground() ? headerRect.x + headerRect.width
+                                              : renderer.getScreenWidth() - rightPadding;
+    const int gx = rowRight - glyph;
+    const int gy = headerRect.y + (headerRect.height - glyph) / 2;
+    renderer.drawLine(gx, gy, gx + glyph, gy + glyph, 2, true);
+    renderer.drawLine(gx, gy + glyph, gx + glyph, gy, 2, true);
+    constexpr int kCloseTouch = 56;
+    const int touchX = gx + glyph / 2 - kCloseTouch / 2;
+    const int touchY = gy + glyph / 2 - kCloseTouch / 2;
+    closeButtonRect_ = Rect{touchX, touchY, kCloseTouch, kCloseTouch};
+    titleRight = gx - metrics.optionPopupInnerPadding;
+  }
+#endif
   if (!isWordSelectMode && totalPages > 1) {
     char pageInfo[16];
     snprintf(pageInfo, sizeof(pageInfo), "%d/%d", currentPage + 1, totalPages);
@@ -1534,8 +1563,9 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
         hasModalBackground()
             ? headerRect.y + (headerRect.height - renderer.getLineHeight(SMALL_FONT_ID)) / 2
             : headerRect.y + headerRect.height - renderer.getLineHeight(SMALL_FONT_ID) - metrics.verticalSpacing / 2;
-    const int pageInfoX = hasModalBackground() ? headerRect.x + headerRect.width - textWidth
-                                               : renderer.getScreenWidth() - rightPadding - textWidth;
+    const int pageInfoX = closeButtonRect_.width > 0 ? titleRight - textWidth
+                          : hasModalBackground()      ? headerRect.x + headerRect.width - textWidth
+                                                      : renderer.getScreenWidth() - rightPadding - textWidth;
     renderer.drawText(SMALL_FONT_ID, pageInfoX, pageInfoY, pageInfo);
     titleRight = pageInfoX - metrics.optionPopupInnerPadding;
   }
