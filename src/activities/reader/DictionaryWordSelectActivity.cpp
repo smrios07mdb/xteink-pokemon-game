@@ -820,6 +820,11 @@ void DictionaryWordSelectActivity::finishTouchLookupOnCurrentPage(const std::str
   pendingClippingRequest_ = request;
   hasPendingClippingRequest_ = true;
 #if CROSSINK_APP_CAP_TOUCH
+  // Fork: with a dictionary, look up directly instead of showing the Look Up / Clip toolbar.
+  if (Dictionary::exists(cachePath.c_str())) {
+    controller.lookupOrPopup(phrase, wordCount);
+    return;
+  }
   showTouchSelectionActions(phrase, wordCount);
 #else
   controller.lookupOrPopup(phrase, wordCount);
@@ -1138,6 +1143,12 @@ bool DictionaryWordSelectActivity::handleTouchSelection() {
     hasPendingClippingRequest_ = false;
     captureClippingRequest();
     touchLookupEnabled_ = Dictionary::exists(cachePath.c_str());
+    if (touchLookupEnabled_) {
+      // Fork: lifting the finger looks the selection up directly (no Look Up / Clip toolbar).
+      lock.unlock();
+      performTouchSelectionAction(TextSelectionOverlay::lookupAction);
+      return true;
+    }
     forceFullRepaintOnNextRender();
     requestUpdate();
     return true;
