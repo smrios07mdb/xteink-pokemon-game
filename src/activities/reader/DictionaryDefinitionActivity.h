@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../Activity.h"
+#include "components/themes/BaseTheme.h"
 #include "util/DictLayout.h"
 #include "util/DictionaryLookupController.h"
 #include "util/IpaUtils.h"
@@ -221,6 +222,9 @@ class DictionaryDefinitionActivity final : public Activity {
   bool dictionarySwitchButtonContains(int x, int y) const;
   bool dictionaryCreateClippingButtonContains(int x, int y) const;
   bool modalContains(int x, int y) const;
+  // Fork: touch close (X) button, recorded at render time; width 0 = not drawn.
+  mutable Rect closeButtonRect_{0, 0, 0, 0};
+  bool closeButtonContains(int x, int y) const;
 #endif
   int dictionaryFooterHeight() const;
   bool hasModalBackground() const { return backgroundContext_ && backgroundRender_; }
