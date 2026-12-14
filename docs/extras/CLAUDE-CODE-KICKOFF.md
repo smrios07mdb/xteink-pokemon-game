@@ -14,7 +14,7 @@ Finish M0 for my fork smrios07mdb/xteink-pokemon-game (Xteink X4 Pro).
 1. Clone it if it is not here: gh repo clone smrios07mdb/xteink-pokemon-game, cd in, check out
    `extras` (after the M0 PR is merged) and add the upstream remote if missing
    (git remote add upstream https://github.com/thebitsworld/xteink-pokemon-game).
-2. Read docs/extras/PLAN.md, docs/extras/SAVE-SAFETY.md and the "Machine setup" notes in CLAUDE.md.
+2. Read docs/extras/PLAN.md, docs/extras/SAVE-SAFETY.md and the "Machine setup" notes in docs/extras/UPSTREAM-HANDOFF.md.
 3. Install PlatformIO if needed, then build and run the simulator baseline:
    pio run -e pokemon-x4-pro-simulator -t run_simulator
 4. Build the firmware: pio run -e pokemon-x4-pro. Record its size in docs/extras/PROGRESS.md.
@@ -41,7 +41,7 @@ Milestone M<N> of docs/extras/PLAN.md.
 3. Implement on branch feat/extras-m<N>-<topic>, everything behind CROSSINK_POKEMON_EXTRAS.
 4. Verify in this order: native tests (including test/pokemon_extras and
    test/pokemon_extras_compat), simulator with a throwaway save, simulator with the copy of my real
-   save. Take a screenshot of each new screen (CROSSPOINT_SIM_SCREENSHOTS, see CLAUDE.md).
+   save. Take a screenshot of each new screen (CROSSPOINT_SIM_SCREENSHOTS, see docs/extras/UPSTREAM-HANDOFF.md).
 5. Build pokemon-x4-pro, record the firmware size in PROGRESS.md. Stop if it would pass 99%.
 6. Open a PR into `extras` with the screenshots and the test output. Do not merge, tag, or flash.
 ```
