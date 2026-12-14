@@ -104,7 +104,7 @@ otherwise patches go through Sergio.
 ## Milestones
 
 Each milestone ends with: native tests green (minus the three upstream-known failures listed in
-`docs/extras/UPSTREAM-HANDOFF.md`, upstream's notes that used to be in `CLAUDE.md`), the compat test green, simulator screenshots of every new screen, firmware size
+`CLAUDE.md`), the compat test green, simulator screenshots of every new screen, firmware size
 recorded, and a row added to [PROGRESS.md](PROGRESS.md). Sergio play-tests on the device for at
 least two days before the next milestone starts.
 
