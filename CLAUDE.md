@@ -21,6 +21,17 @@ Work happens on `extras`; `main` mirrors upstream.
 - Upstream sync: when a merge from `main` changes upstream's `CLAUDE.md`, keep this file and copy
   upstream's new text into `docs/extras/UPSTREAM-HANDOFF.md`.
 
+## Handing off to the other account
+Memory and chats do not cross accounts; only GitHub does. Hand off before switching accounts, when a usage limit is close (not after), and at the end of any session that leaves a branch open.
+1. Commit and push the branch, half-done work included (`wip: <what>`; never to `extras` or `main`). If there is no PR yet, open a draft one.
+2. In `docs/extras/PROGRESS.md` on that branch, write an "In flight" section at the top: Next, Model at effort, and Where (the other account); branch and draft PR; what is done and checked; what is half done; any decision made only in chat. Five lines or fewer.
+3. End the reply with the prompt Sergio pastes on the other account:
+
+       Run in: <surface, other account> · Model: <model> at <effort>
+       Resume smrios07mdb/xteink-pokemon-game on branch <branch>: read "In flight" in `docs/extras/PROGRESS.md` there and continue from it.
+
+After the push, the handing account leaves the branch alone. A session switches branch only when its prompt names one. Chat without a shell writes the file through the repos connector. When the work is done, delete "In flight", and have Sergio click "Ready for review" on the draft PR on github.com (the repos connector can't).
+
 ## Constraints that still bite
 
 - **Lua app memory**: the X3 simulator caps a Lua app at 75 KB (76800 B); kept as the limit until someone
