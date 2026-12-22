@@ -16,6 +16,7 @@
 #include <PokemonExtrasEggs.h>
 #include <PokemonExtrasKindle.h>
 #include <PokemonExtrasPostGame.h>
+#include <PokemonExtrasRival.h>
 #include <PokemonExtrasQuests.h>
 #include <PokemonExtrasRules.h>
 #include <PokemonExtrasWaiting.h>
@@ -475,6 +476,17 @@ class PokemonService {
   // A tower loss or Leave: the run ends (best streak kept). `wins` is the
   // run's win count before it ended.
   ServiceStatus endExtrasTowerRun(uint16_t& wins);
+
+  // Extras rival (docs/extras/features/12-rival.md), also in
+  // PokemonServiceExtras.cpp. The point he waits at, or 0; memory only. Always
+  // 0 when the extras file cannot be written, since a win could not be kept.
+  uint8_t extrasRivalPoint(const PokemonState& mainState) const;
+  // A rival battle won: extras first (the point), then `xp` to `recordId` and
+  // one trainer item, so a crash loses the reward, never doubles it (R6).
+  // Badges, the Hall of Fame and the event queue are not touched.
+  // NotApplicable: he does not wait at `point`. `rewardItemId` 0 = none.
+  ServiceStatus noteExtrasRivalWin(uint8_t point, uint32_t recordId, uint32_t xp, uint8_t rewardLevel,
+                                   uint8_t& rewardItemId);
 #endif
 
  private:
@@ -573,6 +585,8 @@ class PokemonService {
   // M5: full HP/PP/status for every party member with a battle entry
   // (Battle Tower, between battles). Battle store only, best effort.
   void healExtrasTowerParty();
+  // One road-trainer item into the bag (its own main commit); 0 = none.
+  uint8_t grantExtrasTrainerItem(uint8_t trainerLevel);
 #endif
 
   PokemonStore& store_;

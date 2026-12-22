@@ -37,6 +37,7 @@ void defaultStateIsValidWithEveryFeatureOnExceptSleepScreen() {
   CHECK(isFeatureEnabled(state, Feature::DailyQuests));
   CHECK(!isFeatureEnabled(state, Feature::PartySleepScreen));
   CHECK(isFeatureEnabled(state, Feature::OpenFromBooks));
+  CHECK(isFeatureEnabled(state, Feature::Rival));
   CHECK(state.featureMask == 0xFF7F);
 }
 
@@ -51,7 +52,7 @@ void togglesFlipOneBitOnly() {
   setFeatureEnabled(state, Feature::DayCare, true);  // idempotent
   CHECK(state.featureMask == 0xFFFF);
   for (uint8_t bit = 0; bit < FEATURE_COUNT; ++bit) setFeatureEnabled(state, static_cast<Feature>(bit), false);
-  CHECK(state.featureMask == 0xFE00);  // unused switches stay On
+  CHECK(state.featureMask == 0xFC00);  // unused switches stay On
   CHECK(validateExtrasState(state));   // all-off is a valid state
 }
 

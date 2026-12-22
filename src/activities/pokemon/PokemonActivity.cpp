@@ -105,6 +105,8 @@ const char* extrasFeatureLabel(const int index) {
       return tr(STR_POKEMON_EXTRAS_PARTY_SLEEP_SCREEN);
     case pokemon::extras::Feature::OpenFromBooks:
       return tr(STR_POKEMON_EXTRAS_OPEN_FROM_BOOKS);
+    case pokemon::extras::Feature::Rival:
+      return tr(STR_POKEMON_EXTRAS_RIVAL);
   }
   return "";
 }
@@ -1150,9 +1152,10 @@ int PokemonActivity::logicalCount() const {
       return screen_ == Screen::Move ? snapshot_.partyCount : 2;
     case Screen::Menu:
 #if defined(CROSSINK_POKEMON_EXTRAS)
-      if (menuShowsQuests()) return MENU_QUESTS_INDEX + 1;
-#endif
+      return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuRivalIndex() >= 0 ? 1 : 0);
+#else
       return 8;
+#endif
     case Screen::Settings:
 #if defined(CROSSINK_POKEMON_EXTRAS)
       return SETTINGS_EXTRAS_ROW + 1;
@@ -1349,12 +1352,7 @@ void PokemonActivity::startRematch(const uint8_t gymIndex) {
     showMessage(tr(STR_POKEMON_NO_BATTLE_PASS), Screen::GymList);
     return;
   }
-  uint16_t starterSpecies = snapshot_.state.starterSpeciesId;
-  if (starterSpecies == 0) {
-    pokemon::PokemonRecord starterRecord{};
-    if (service_.readRecord(1, starterRecord) == pokemon::ServiceStatus::Ok) starterSpecies = starterRecord.speciesId;
-  }
-  if (!pokemon::extras::buildRematchTeam(gymIndex, partyTopLevel(), starterSpecies, rematchTeam_)) {
+  if (!pokemon::extras::buildRematchTeam(gymIndex, partyTopLevel(), playerStarterSpecies(), rematchTeam_)) {
     showMessage(tr(STR_POKEMON_NOT_APPLICABLE), Screen::GymList);
     return;
   }
@@ -1447,18 +1445,27 @@ void PokemonActivity::activateTowerRow() {
 bool PokemonActivity::enterTowerBattle() {
   pokemon::extras::TowerOpponent opponent{};
   if (!pokemon::extras::towerOpponent(pokemon::devicePokemonExtrasStore().state(), opponent)) return false;
-  const int slot = firstUsablePartySlot();
-  if (slot < 0 || !setupBattlePlayer(slot)) return false;
   roadTeam_ = opponent.team;
   roadTrainerClass_ = opponent.classId;
+  towerBattle_ = true;
+  rivalPoint_ = 0;
+  return enterExtrasTrainerBattle(/*healCharges=*/0);
+}
+
+bool PokemonActivity::enterExtrasTrainerBattle(const uint8_t healCharges) {
+  const int slot = firstUsablePartySlot();
+  if (slot < 0 || !setupBattlePlayer(slot)) {
+    towerBattle_ = false;
+    rivalPoint_ = 0;
+    return false;
+  }
   gymChallengeIndex_ = ROAD_TRAINER_INDEX;
   rematchGym_ = 0;
-  towerBattle_ = true;
   gymChallengeTeamProgress_ = 0;
   for (size_t i = 0; i < pokemon::MAX_GYM_TEAM_SIZE; ++i) gymTeamOrder_[i] = static_cast<uint8_t>(i);
   gymBench_ = {};
-  setupGymOpponent(0, roadTeam_.members[0], /*preserveSideEffects=*/false);
-  opponentHealChargesRemaining_ = 0;
+  setupGymOpponent(0, challengeTeam()[0], /*preserveSideEffects=*/false);
+  opponentHealChargesRemaining_ = healCharges;
   forcedBattleSwitch_ = false;
   battleRunAttempts_ = 0;
   char sentOut[96];
@@ -1469,6 +1476,107 @@ bool PokemonActivity::enterTowerBattle() {
   snprintf(battleLog_, sizeof(battleLog_), "%s\n%s", sentOut, go);
   setScreen(Screen::Battle);
   return true;
+}
+
+uint32_t PokemonActivity::teamVictoryXp(const std::span<const pokemon::GymTeamMember> team) const {
+  if (battlePartySlot_ < 0 || battlePartySlot_ >= snapshot_.partyCount) return 0;
+  const uint8_t playerLevel = pokemon::levelForXp(snapshot_.party[battlePartySlot_].totalXp);
+  uint32_t xp = 0;
+  for (const pokemon::GymTeamMember& member : team) xp += pokemon::battleVictoryXp(member.level, playerLevel);
+  return xp;
+}
+
+uint16_t PokemonActivity::playerStarterSpecies() {
+  if (snapshot_.state.starterSpeciesId != 0) return snapshot_.state.starterSpeciesId;
+  pokemon::PokemonRecord starter{};  // createStarter() always gives it record 1
+  return service_.readRecord(1, starter) == pokemon::ServiceStatus::Ok ? starter.speciesId : 0;
+}
+
+// --- Rival (docs/extras/features/12-rival.md) ---------------------------------
+
+int PokemonActivity::menuRivalIndex() const {
+  if (service_.extrasRivalPoint(snapshot_.state) == 0) return -1;
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0);
+}
+
+void PokemonActivity::startRivalBattle() {
+  if (firstUsablePartySlot() < 0) {
+    showMessage(tr(STR_POKEMON_NO_USABLE_POKEMON), Screen::Menu);
+    return;
+  }
+  rivalPoint_ = service_.extrasRivalPoint(snapshot_.state);
+  towerBattle_ = false;
+  if (!pokemon::extras::buildRivalTeam(rivalPoint_, partyTopLevel(), playerStarterSpecies(), rematchTeam_)) {
+    rivalPoint_ = 0;
+    showMessage(tr(STR_POKEMON_NOT_APPLICABLE), Screen::Menu);
+    return;
+  }
+  // As many healing items as a gym leader (enterGymBattle()).
+  if (!enterExtrasTrainerBattle(/*healCharges=*/2)) showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+}
+
+void PokemonActivity::finishRivalBattle(const bool won, const bool playerAlsoFainted) {
+  const char* name = pokemon::extras::rivalName();
+  const uint8_t point = rivalPoint_;
+  const auto team = challengeTeam();
+  const uint32_t xp = teamVictoryXp(team);
+  const uint8_t level = team.empty() ? 0 : team[0].level;
+  rivalPoint_ = 0;
+  gymChallengeIndex_ = 0;
+  gymChallengeTeamProgress_ = 0;
+  char line[192];
+  if (!won) {
+    if (!refreshSnapshot()) return;
+    const int length = snprintf(line, sizeof(line), "%s\n", tr(STR_POKEMON_GYM_CHALLENGE_LOST));
+    snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_RIVAL_TRY_AGAIN), name);
+    showMessage(line, Screen::Menu);
+    return;
+  }
+  uint8_t reward = 0;
+  const uint32_t recordId =
+      battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount ? snapshot_.party[battlePartySlot_].recordId : 0;
+  if (service_.noteExtrasRivalWin(point, recordId, xp, level, reward) != pokemon::ServiceStatus::Ok) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
+  if (!refreshSnapshot()) return;
+  // Three short lines at most: 32-byte names keep them well inside `line`.
+  int length = snprintf(line, sizeof(line), tr(STR_POKEMON_TRAINER_DEFEATED), name);
+  if (playerAlsoFainted) {
+    length += snprintf(line + length, sizeof(line) - length, "\n");
+    length += snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_YOUR_POKEMON_FAINTED),
+                       speciesName(battlePlayer_.speciesId));
+  }
+  if (reward != 0) {
+    length += snprintf(line + length, sizeof(line) - length, "\n");
+    snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_TRAINER_LEFT_ITEM), name,
+             itemName(static_cast<pokemon::EvolutionItem>(reward)));
+  }
+  // The XP may have queued an evolution or a new move: go to it, as after a road trainer.
+  showMessage(line, pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+}
+
+// The Champion's picture and "Blue wants to battle!".
+void PokemonActivity::drawRivalButton(const Rect& cell, const bool selected) {
+  drawGridButton(cell, selected, "");
+  constexpr int artSize = 32;
+  constexpr int pad = 8;
+  const Rect art{cell.x + pad, cell.y + (cell.height - artSize) / 2, artSize, artSize};
+  // Black art would vanish inside a filled button.
+  if (selected) renderer.fillRect(art.x, art.y, art.width, art.height, false);
+  pokemon::drawPokemonTrainerArt(renderer, pokemon::CHAMPION_GYM_INDEX, art, false);
+  char label[64];
+  snprintf(label, sizeof(label), tr(STR_POKEMON_RIVAL_WAITING), pokemon::extras::rivalName());
+  // Beside the picture the words need two lines.
+  const int textX = art.x + artSize + pad;
+  const auto lines =
+      renderer.wrappedText(UI_10_FONT_ID, label, cell.x + cell.width - pad - textX, 2, EpdFontFamily::BOLD);
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  int textY = cell.y + (cell.height - lineHeight * static_cast<int>(lines.size())) / 2;
+  for (const std::string& line : lines) {
+    renderer.drawText(UI_10_FONT_ID, textX, textY, line.c_str(), !selected, EpdFontFamily::BOLD);
+    textY += lineHeight;
+  }
 }
 
 void PokemonActivity::finishTowerBattle(const bool won, const bool playerAlsoFainted) {
@@ -1483,11 +1591,8 @@ void PokemonActivity::finishTowerBattle(const bool won, const bool playerAlsoFai
     // XP like a gym: battleVictoryXp for each of the trainer's Pokemon, to
     // the one that finished the battle (road-trainer faints gave EVs only).
     if (battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount) {
-      const pokemon::PokemonRecord& fighter = snapshot_.party[battlePartySlot_];
-      const uint8_t playerLevel = pokemon::levelForXp(fighter.totalXp);
-      uint32_t xp = 0;
-      for (size_t i = 0; i < beaten.count; ++i) xp += pokemon::battleVictoryXp(beaten.members[i].level, playerLevel);
-      if (xp > 0) service_.awardFixedXp(fighter.recordId, xp);
+      const uint32_t xp = teamVictoryXp({beaten.members.data(), beaten.count});
+      if (xp > 0) service_.awardFixedXp(snapshot_.party[battlePartySlot_].recordId, xp);
     }
     pokemon::extras::TowerWin win{};
     uint8_t reward = 0;
@@ -2297,6 +2402,7 @@ bool PokemonActivity::enterBattle(const pokemon::PendingEvent& pending) {
 #if defined(CROSSINK_POKEMON_EXTRAS)
   rematchGym_ = 0;
   towerBattle_ = false;
+  rivalPoint_ = 0;
 #endif
   forcedBattleSwitch_ = false;
   battleRunAttempts_ = 0;
@@ -2318,6 +2424,7 @@ void PokemonActivity::setupGymOpponent(const uint8_t teamIndex, const pokemon::G
                                                                      : 3;
 #if defined(CROSSINK_POKEMON_EXTRAS)
   if (towerBattle_) battleOpponent_.aiSkill = 3;  // M5: Battle Tower trainers play like the Elite Four
+  if (rivalPoint_ != 0) battleOpponent_.aiSkill = pokemon::extras::rivalAiSkill(rivalPoint_);
 #endif
   if (teamIndex >= gymBench_.size() || !gymBench_[teamIndex].saved) return;
   const GymBenchState& bench = gymBench_[teamIndex];
@@ -2329,6 +2436,9 @@ void PokemonActivity::setupGymOpponent(const uint8_t teamIndex, const pokemon::G
 }
 
 std::span<const pokemon::GymTeamMember> PokemonActivity::challengeTeam() const {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (rivalPoint_ != 0) return {rematchTeam_.members.data(), rematchTeam_.count};
+#endif
   if (gymChallengeIndex_ == ROAD_TRAINER_INDEX) return {roadTeam_.members.data(), roadTeam_.count};
 #if defined(CROSSINK_POKEMON_EXTRAS)
   if (rematchGym_ != 0 && rematchGym_ == gymChallengeIndex_) return {rematchTeam_.members.data(), rematchTeam_.count};
@@ -2337,6 +2447,9 @@ std::span<const pokemon::GymTeamMember> PokemonActivity::challengeTeam() const {
 }
 
 const char* PokemonActivity::challengeTrainerName() const {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (rivalPoint_ != 0) return pokemon::extras::rivalName();
+#endif
   if (gymChallengeIndex_ == ROAD_TRAINER_INDEX) return trainerClassName(roadTrainerClass_);
   const pokemon::GymData* gym = pokemon::gymData(gymChallengeIndex_);
   return gym == nullptr ? "?" : gym->leaderName;
@@ -2353,6 +2466,7 @@ bool PokemonActivity::enterTrainerBattle(const pokemon::PendingEvent& pending) {
 #if defined(CROSSINK_POKEMON_EXTRAS)
   rematchGym_ = 0;
   towerBattle_ = false;
+  rivalPoint_ = 0;
 #endif
   gymChallengeTeamProgress_ = 0;
   for (size_t i = 0; i < pokemon::MAX_GYM_TEAM_SIZE; ++i) gymTeamOrder_[i] = static_cast<uint8_t>(i);
@@ -2376,6 +2490,10 @@ void PokemonActivity::finishTrainerBattle(const bool won, const bool playerAlsoF
 #if defined(CROSSINK_POKEMON_EXTRAS)
   if (towerBattle_) {
     finishTowerBattle(won, playerAlsoFainted);
+    return;
+  }
+  if (rivalPoint_ != 0) {
+    finishRivalBattle(won, playerAlsoFainted);
     return;
   }
 #endif
@@ -2412,6 +2530,7 @@ void PokemonActivity::finishTrainerBattle(const bool won, const bool playerAlsoF
 bool PokemonActivity::enterGymBattle(const uint8_t gymIndex) {
 #if defined(CROSSINK_POKEMON_EXTRAS)
   towerBattle_ = false;
+  rivalPoint_ = 0;
   const std::span<const pokemon::GymTeamMember> team =
       rematchGym_ == gymIndex ? std::span<const pokemon::GymTeamMember>(rematchTeam_.members.data(), rematchTeam_.count)
                               : pokemon::gymTeamFor(gymIndex);
@@ -2911,6 +3030,10 @@ void PokemonActivity::activate() {
       return;
     case Screen::Menu:
 #if defined(CROSSINK_POKEMON_EXTRAS)
+      if (selected_ == menuRivalIndex()) {
+        startRivalBattle();
+        return;
+      }
       if (selected_ == MENU_QUESTS_INDEX) {
         setScreen(Screen::Quests);
         return;
@@ -5377,8 +5500,15 @@ void PokemonActivity::drawGridButton(const Rect& cell, bool selected, const char
 void PokemonActivity::renderMenuGrid() {
   const int count = logicalCount();
   if (count <= 0) return;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  const int rivalIndex = menuRivalIndex();
+#endif
   for (int index = 0; index < count; ++index) {
 #if defined(CROSSINK_POKEMON_EXTRAS)
+    if (index == rivalIndex) {
+      drawRivalButton(buttonGridCellRect(index), index == selected_);
+      continue;
+    }
     if (index == MENU_QUESTS_INDEX) {
       drawGridButton(buttonGridCellRect(index), index == selected_,
                      questReadyMask_ != 0 ? tr(STR_POKEMON_QUESTS_READY) : tr(STR_POKEMON_QUESTS));

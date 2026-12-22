@@ -131,11 +131,17 @@ void visitV2(IO& io, State& s) {
   io.highByte(s.featureMask);
 }
 
+template <typename IO, typename State>
+void visitV3(IO& io, State& s) {
+  io.u8(s.rivalPointWon);
+}
+
 // Every version's fields, oldest first, up to `version`.
 template <typename IO, typename State>
 void visitFields(IO& io, State& s, const uint8_t version) {
   visitV1(io, s);
   if (version >= 2) visitV2(io, s);
+  if (version >= 3) visitV3(io, s);
 }
 
 }  // namespace

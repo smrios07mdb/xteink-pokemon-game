@@ -633,6 +633,20 @@ ServiceStatus PokemonService::beginExtrasTowerRun() {
   return ServiceStatus::Ok;
 }
 
+uint8_t PokemonService::grantExtrasTrainerItem(const uint8_t trainerLevel) {
+  if (random_.below == nullptr) return 0;
+  PokemonState state{};
+  if (loadReadyState(state) != ServiceStatus::Ok) return 0;
+  OwnedEvolutionNeeds needs{};
+  if (!store_.loadOwnedEvolutionNeeds(needs)) needs = {};
+  uint8_t itemId = 0;
+  if (!grantTrainerReward(state, trainerLevel, needs, random_, itemId) || !store_.commit(state)) {
+    LOG_ERR("PokemonService", "Failed to grant a trainer item");
+    return 0;
+  }
+  return itemId;
+}
+
 ServiceStatus PokemonService::noteExtrasTowerWin(extras::TowerWin& win, uint8_t& rewardItemId) {
   rewardItemId = 0;
   PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
@@ -645,17 +659,7 @@ ServiceStatus PokemonService::noteExtrasTowerWin(extras::TowerWin& win, uint8_t&
     return ServiceStatus::StorageError;
   }
   // Extras first, then the item (lose rather than duplicate, R6).
-  if (win.rewardDue && random_.below != nullptr) {
-    PokemonState state{};
-    if (loadReadyState(state) == ServiceStatus::Ok) {
-      OwnedEvolutionNeeds needs{};
-      if (!store_.loadOwnedEvolutionNeeds(needs)) needs = {};
-      if (!grantTrainerReward(state, win.rewardLevel, needs, random_, rewardItemId) || !store_.commit(state)) {
-        LOG_ERR("PokemonService", "Failed to grant the Battle Tower reward");
-        rewardItemId = 0;
-      }
-    }
-  }
+  if (win.rewardDue) rewardItemId = grantExtrasTrainerItem(win.rewardLevel);
   applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
   healExtrasTowerParty();
   return ServiceStatus::Ok;
@@ -673,6 +677,35 @@ ServiceStatus PokemonService::endExtrasTowerRun(uint16_t& wins) {
     LOG_ERR("PokemonService", "Failed to end the Battle Tower run");
     return ServiceStatus::StorageError;
   }
+  return ServiceStatus::Ok;
+}
+
+// --- Rival ----------------------------------------------------------------
+
+uint8_t PokemonService::extrasRivalPoint(const PokemonState& mainState) const {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  return extrasStore.readOnly() ? 0 : extras::rivalPointWaiting(extrasStore.state(), mainState);
+}
+
+ServiceStatus PokemonService::noteExtrasRivalWin(const uint8_t point, const uint32_t recordId, const uint32_t xp,
+                                                 const uint8_t rewardLevel, uint8_t& rewardItemId) {
+  rewardItemId = 0;
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.readOnly()) return ServiceStatus::StorageError;
+  PokemonState mainState{};
+  if (!store_.loadState(mainState)) return ServiceStatus::StorageError;
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return ServiceStatus::StorageError;
+  if (!extras::recordRivalWin(*copy, mainState, point)) return ServiceStatus::NotApplicable;
+  if (!extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to save the rival win");
+    return ServiceStatus::StorageError;
+  }
+  if (xp > 0 && awardFixedXp(recordId, xp) != ServiceStatus::Ok) {
+    LOG_ERR("PokemonService", "Failed to award the rival XP");
+  }
+  rewardItemId = grantExtrasTrainerItem(rewardLevel);
+  applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
   return ServiceStatus::Ok;
 }
 
