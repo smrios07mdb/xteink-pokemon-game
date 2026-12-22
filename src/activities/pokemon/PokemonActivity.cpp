@@ -1070,14 +1070,23 @@ void PokemonActivity::movesetPickInfo(const int index, const pokemon::BattleReco
   moveInfoText(*move, pokemon::maxPpFor(move->pp, entry.ppUp[movesetSlot_]), text, textSize);
 }
 
-// Choice screens show every button at once, except Screen::MovesetPick: a
+// Choice screens show every button at once, except the ones that can outgrow
+// the screen and page (by whole rows) like a list: Screen::MovesetPick (a
 // high-level Pokemon can have more learnable moves than fit above the info
-// panel, so it pages (by whole rows) like a list.
+// panel) and Screen::Extras (one switch per feature).
 int PokemonActivity::choicePageSize() const {
   const int count = logicalCount();
-  if (screen_ != Screen::MovesetPick) return count;
-  const int available = itemPanelRect().y - 8 - listTop();
-  const int rows = std::max(1, available / MENU_GRID_ROW_HEIGHT);
+  int bottom = 0;
+  if (screen_ == Screen::MovesetPick) {
+    bottom = itemPanelRect().y - 8;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  } else if (screen_ == Screen::Extras) {
+    bottom = renderer.getScreenHeight() - UITheme::getInstance().getMetrics().buttonHintsHeight - 8;
+#endif
+  } else {
+    return count;
+  }
+  const int rows = std::max(1, (bottom - listTop()) / MENU_GRID_ROW_HEIGHT);
   return rows * choiceColumns();
 }
 
@@ -4055,7 +4064,7 @@ void PokemonActivity::loop() {
   if (isChoiceButtonScreen()) {
     const int pageSize = choicePageSize();
     if (pageSize < count) {
-      // Paged (MovesetPick): swipe up/down turns the page, as on a list.
+      // Paged (see choicePageSize()): swipe up/down turns the page, as on a list.
       const auto swipe = mappedInput.wasSwipe();
       if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
         selected_ = swipe == MappedInputManager::SwipeDir::Up
@@ -6789,7 +6798,7 @@ void PokemonActivity::renderHeaderAndHints() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     return;
   }
-  char pcTitleBuffer[32];
+  char titleBuffer[32];
   const char* title = tr(STR_POKEMON);
   if (screen_ == Screen::Party || screen_ == Screen::Move || screen_ == Screen::ItemTarget)
     title = tr(STR_POKEMON_PARTY);
@@ -6798,9 +6807,9 @@ void PokemonActivity::renderHeaderAndHints() {
     // the party, so the remainder is exactly what's actually sitting in the
     // Box - the same count the resolveEncounter() capacity gate checks.
     const uint32_t boxCount = snapshot_.ownedCount - snapshot_.partyCount;
-    snprintf(pcTitleBuffer, sizeof(pcTitleBuffer), tr(STR_POKEMON_PC_BOX_WITH_COUNT), boxCount,
+    snprintf(titleBuffer, sizeof(titleBuffer), tr(STR_POKEMON_PC_BOX_WITH_COUNT), boxCount,
              pokemon::PC_BOX_MAX_RECORDS);
-    title = pcTitleBuffer;
+    title = titleBuffer;
   }
   else if (screen_ == Screen::Bag)
     title = tr(STR_POKEMON_BAG);
@@ -6832,9 +6841,17 @@ void PokemonActivity::renderHeaderAndHints() {
   else if (screen_ == Screen::Settings || screen_ == Screen::ResetFirst || screen_ == Screen::ResetFinal)
     title = tr(STR_POKEMON_SETTINGS);
 #if defined(CROSSINK_POKEMON_EXTRAS)
-  else if (screen_ == Screen::Extras)
+  else if (screen_ == Screen::Extras) {
     title = tr(STR_POKEMON_EXTRAS);
-  else if (screen_ == Screen::Quests)
+    // More switches than fit: say which page this is, or the rest look missing.
+    const int count = logicalCount();
+    const int pageSize = choicePageSize();
+    if (pageSize < count) {
+      snprintf(titleBuffer, sizeof(titleBuffer), "%s %d/%d", title, choicePageStart() / pageSize + 1,
+               (count + pageSize - 1) / pageSize);
+      title = titleBuffer;
+    }
+  } else if (screen_ == Screen::Quests)
     title = tr(STR_POKEMON_QUESTS);
   else if (screen_ == Screen::Tower)
     title = tr(STR_POKEMON_BATTLE_TOWER);

@@ -41,6 +41,8 @@ class Writer {
  public:
   explicit Writer(uint8_t* bytes) : bytes_(bytes) {}
   void u8(const uint8_t& value) { bytes_[offset_++] = value; }
+  void lowByte(const uint16_t& value) { bytes_[offset_++] = static_cast<uint8_t>(value); }
+  void highByte(const uint16_t& value) { bytes_[offset_++] = static_cast<uint8_t>(value >> 8U); }
   void u16(const uint16_t& value) {
     write16(bytes_, offset_, value);
     offset_ += 2;
@@ -60,6 +62,11 @@ class Reader {
  public:
   explicit Reader(const uint8_t* bytes) : bytes_(bytes) {}
   void u8(uint8_t& value) { value = bytes_[offset_++]; }
+  // One half of a u16; the other half keeps the value it already has.
+  void lowByte(uint16_t& value) { value = static_cast<uint16_t>((value & 0xFF00U) | bytes_[offset_++]); }
+  void highByte(uint16_t& value) {
+    value = static_cast<uint16_t>((value & 0x00FFU) | (static_cast<uint16_t>(bytes_[offset_++]) << 8U));
+  }
   void u16(uint16_t& value) {
     value = read16(bytes_, offset_);
     offset_ += 2;
@@ -77,7 +84,7 @@ class Reader {
 
 template <typename IO, typename State>
 void visitV1(IO& io, State& s) {
-  io.u8(s.featureMask);
+  io.lowByte(s.featureMask);
   io.u32(s.rngState);
 
   io.u16(s.eggSpeciesId);
@@ -119,6 +126,18 @@ void visitV1(IO& io, State& s) {
   io.u8(s.questRewardedMask);
 }
 
+template <typename IO, typename State>
+void visitV2(IO& io, State& s) {
+  io.highByte(s.featureMask);
+}
+
+// Every version's fields, oldest first, up to `version`.
+template <typename IO, typename State>
+void visitFields(IO& io, State& s, const uint8_t version) {
+  visitV1(io, s);
+  if (version >= 2) visitV2(io, s);
+}
+
 }  // namespace
 
 bool encodeExtrasFile(const ExtrasState& state, const uint32_t sequence, ExtrasFileBytes& output) {
@@ -126,14 +145,15 @@ bool encodeExtrasFile(const ExtrasState& state, const uint32_t sequence, ExtrasF
   ExtrasFileBytes candidate{};
   for (size_t index = 0; index < 4; ++index) candidate[index] = MAGIC[index];
   candidate[4] = EXTRAS_STORE_VERSION;
-  write16(candidate.data(), 5, static_cast<uint16_t>(EXTRAS_PAYLOAD_V1_BYTES));
+  constexpr size_t payloadBytes = extrasPayloadBytes(EXTRAS_STORE_VERSION);
+  write16(candidate.data(), 5, static_cast<uint16_t>(payloadBytes));
   write32(candidate.data(), 7, sequence);
 
   Writer writer(candidate.data() + EXTRAS_HEADER_BYTES);
-  visitV1(writer, state);
-  if (writer.offset() != EXTRAS_PAYLOAD_V1_BYTES) return false;  // layout constant out of date
+  visitFields(writer, state, EXTRAS_STORE_VERSION);
+  if (writer.offset() != payloadBytes) return false;  // layout constant out of date
 
-  const size_t crcOffset = EXTRAS_HEADER_BYTES + EXTRAS_PAYLOAD_V1_BYTES;
+  const size_t crcOffset = EXTRAS_HEADER_BYTES + payloadBytes;
   write32(candidate.data(), crcOffset, fileCrc(candidate.data(), crcOffset));
   output = candidate;
   return true;
@@ -157,12 +177,12 @@ DecodeStatus decodeExtrasFile(const uint8_t* data, const size_t size, ExtrasStat
     sequence = fileSequence;
     return DecodeStatus::NewerVersion;
   }
-  if (payloadBytes != EXTRAS_PAYLOAD_V1_BYTES) return DecodeStatus::Invalid;
+  if (payloadBytes != extrasPayloadBytes(version)) return DecodeStatus::Invalid;
 
   ExtrasState candidate{};
   Reader reader(data + EXTRAS_HEADER_BYTES);
-  visitV1(reader, candidate);
-  if (reader.offset() != EXTRAS_PAYLOAD_V1_BYTES) return DecodeStatus::Invalid;
+  visitFields(reader, candidate, version);
+  if (reader.offset() != payloadBytes) return DecodeStatus::Invalid;
   if (!validateExtrasState(candidate)) return DecodeStatus::Invalid;
 
   output = candidate;

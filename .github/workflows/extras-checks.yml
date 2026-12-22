@@ -34,7 +34,7 @@ jobs:
           cmake --build build-tests -j "$(nproc)" --target
           PokemonExtrasTest PokemonExtrasCodecTest PokemonExtrasRulesTest PokemonExtrasLayoutTest
           PokemonExtrasEggsTest PokemonExtrasQuestsTest
-          PokemonExtrasKindleTest PokemonExtrasBossTest
+          PokemonExtrasKindleTest PokemonExtrasBossTest PokemonExtrasPostGameTest
           PokemonExtrasStoreTest PokemonExtrasCompatTest
 
       - name: Run extras tests
@@ -48,6 +48,7 @@ jobs:
           build-tests/pokemon_extras/PokemonExtrasQuestsTest
           build-tests/pokemon_extras/PokemonExtrasKindleTest
           build-tests/pokemon_extras/PokemonExtrasBossTest
+          build-tests/pokemon_extras/PokemonExtrasPostGameTest
           build-tests/pokemon_extras_store/PokemonExtrasStoreTest
           build-tests/pokemon_extras_compat/PokemonExtrasCompatTest
 

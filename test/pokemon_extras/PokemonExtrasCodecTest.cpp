@@ -4,6 +4,7 @@
 
 #include "PokemonCrc32.h"
 #include "PokemonExtrasCodec.h"
+#include "PokemonExtrasV1Fixture.h"
 
 namespace {
 
@@ -49,7 +50,7 @@ std::vector<uint8_t> toVector(const ExtrasFileBytes& bytes) { return {bytes.begi
 // Every field set to a distinct, valid, non-default value.
 ExtrasState populatedState() {
   ExtrasState s{};
-  s.featureMask = 0xA5;
+  s.featureMask = 0x5AA5;
   s.rngState = 0x12345678U;
   s.eggSpeciesId = 147;  // Dratini
   s.eggPagesRemaining = 1199;
@@ -90,7 +91,12 @@ ExtrasState populatedState() {
 void layoutConstantsAddUp() {
   CHECK(EXTRAS_PAYLOAD_V1_BYTES == 974);
   CHECK(EXTRAS_FILE_V1_BYTES == 989);
-  CHECK(EXTRAS_FILE_V1_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
+  CHECK(EXTRAS_PAYLOAD_V2_BYTES == 975);
+  CHECK(EXTRAS_FILE_BYTES == 990);
+  CHECK(extrasPayloadBytes(1) == 974);
+  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 975);
+  CHECK(extrasPayloadBytes(0) == 0 && extrasPayloadBytes(EXTRAS_STORE_VERSION + 1) == 0);
+  CHECK(EXTRAS_FILE_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
 }
 
 void populatedStateRoundTrips() {
@@ -118,19 +124,19 @@ void defaultStateRoundTrips() {
 }
 
 // Pins the on-disk layout. If this fails, the format changed: that needs a
-// version bump and an append-only change, never an edit to version 1.
+// version bump and an append-only change, never an edit to an older version.
 void headerAndFieldOffsetsArePinned() {
   const ExtrasState state = populatedState();
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(state, 0x0A0B0C0DU, bytes));
   const uint8_t* b = bytes.data();
   CHECK(std::memcmp(b, "PKEX", 4) == 0);
-  CHECK(b[4] == 1);
-  CHECK(read16(b, 5) == 974);
+  CHECK(b[4] == 2);
+  CHECK(read16(b, 5) == 975);
   CHECK(read32(b, 7) == 0x0A0B0C0DU);
 
   const size_t p = EXTRAS_HEADER_BYTES;
-  CHECK(b[p + 0] == 0xA5);                       // featureMask
+  CHECK(b[p + 0] == 0xA5);                       // featureMask, low byte
   CHECK(read32(b, p + 1) == 0x12345678U);        // rngState
   CHECK(read16(b, p + 5) == 147);                // eggSpeciesId
   CHECK(read16(b, p + 7) == 1199);               // eggPagesRemaining
@@ -162,6 +168,57 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(read16(b, p + 966) == 60 && read16(b, p + 968) == 100 && read16(b, p + 970) == 0);  // questProgress
   CHECK(b[p + 972] == 0x03);                     // questDoneMask
   CHECK(b[p + 973] == 0x01);                     // questRewardedMask
+  CHECK(b[p + 974] == 0x5A);                     // featureMask, high byte (version 2)
+}
+
+// A file the version 1 build wrote: every value and switch comes back, and the
+// switches it never had start On.
+void aVersion1FileKeepsEveryValueAndSwitch() {
+  CHECK(EXTRAS_V1_FIXTURE[4] == 1);
+  CHECK(sizeof(EXTRAS_V1_FIXTURE) == EXTRAS_FILE_V1_BYTES);
+
+  ExtrasState expected = populatedState();
+  expected.featureMask = 0xFFA5;  // the file's 0xA5, then eight new switches On
+  ExtrasState decoded{};
+  uint32_t sequence = 0;
+  CHECK(decodeExtrasFile(EXTRAS_V1_FIXTURE, sizeof(EXTRAS_V1_FIXTURE), decoded, sequence) == DecodeStatus::Ok);
+  CHECK(decoded == expected);
+  CHECK(sequence == 7);
+
+  // Writing it again as version 2 changes nothing.
+  ExtrasFileBytes upgraded{};
+  CHECK(encodeExtrasFile(decoded, sequence + 1, upgraded));
+  ExtrasState reread{};
+  CHECK(decodeExtrasFile(upgraded.data(), upgraded.size(), reread, sequence) == DecodeStatus::Ok);
+  CHECK(reread == expected);
+}
+
+void everyVersion1SwitchByteIsKept() {
+  for (int byte = 0; byte <= 0xFF; ++byte) {
+    std::vector<uint8_t> file(EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE));
+    file[EXTRAS_HEADER_BYTES] = static_cast<uint8_t>(byte);
+    resign(file);
+    ExtrasState decoded{};
+    uint32_t sequence = 0;
+    CHECK(decodeExtrasFile(file.data(), file.size(), decoded, sequence) == DecodeStatus::Ok);
+    CHECK(decoded.featureMask == (0xFF00 | byte));
+    for (uint8_t index = 0; index < FEATURE_CAPACITY; ++index) {
+      const bool expected = index >= 8 || ((byte >> index) & 1) != 0;
+      CHECK(isFeatureEnabled(decoded, static_cast<Feature>(index)) == expected);
+    }
+  }
+}
+
+// A switch added later reads On from a version 2 file written today.
+void unusedSwitchesAreStoredOn() {
+  ExtrasState state{};
+  for (uint8_t index = 0; index < FEATURE_COUNT; ++index) {
+    setFeatureEnabled(state, static_cast<Feature>(index), false);
+  }
+  ExtrasFileBytes bytes{};
+  CHECK(encodeExtrasFile(state, 1, bytes));
+  CHECK(bytes[EXTRAS_HEADER_BYTES] == 0x00);
+  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xFF);
 }
 
 void encodeRejectsZeroSequenceAndInvalidState() {
@@ -248,12 +305,12 @@ void aCrcValidButInvalidStateLeavesOutputUntouched() {
 }
 
 void aNewerVersionIsReportedNotDecoded() {
-  // A future version 2 with 8 more payload bytes appended.
+  // A future version 3 with 8 more payload bytes appended.
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(populatedState(), 41, bytes));
   std::vector<uint8_t> file(bytes.begin(), bytes.end() - EXTRAS_CRC_BYTES);
-  file[4] = 2;
-  write16(file.data(), 5, static_cast<uint16_t>(EXTRAS_PAYLOAD_V1_BYTES + 8));
+  file[4] = EXTRAS_STORE_VERSION + 1;
+  write16(file.data(), 5, static_cast<uint16_t>(EXTRAS_PAYLOAD_V2_BYTES + 8));
   for (int extra = 0; extra < 8; ++extra) file.push_back(0x5A);
   file.resize(file.size() + EXTRAS_CRC_BYTES);
   resign(file);
@@ -272,18 +329,21 @@ void aNewerVersionIsReportedNotDecoded() {
   CHECK(sequence == 0);
 }
 
-void version1WithTheWrongPayloadLengthIsRejected() {
+void aKnownVersionWithTheWrongPayloadLengthIsRejected() {
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(ExtrasState{}, 5, bytes));
-  std::vector<uint8_t> file(bytes.begin(), bytes.end() - EXTRAS_CRC_BYTES);
-  write16(file.data(), 5, static_cast<uint16_t>(EXTRAS_PAYLOAD_V1_BYTES + 2));
-  file.push_back(0);
-  file.push_back(0);
-  file.resize(file.size() + EXTRAS_CRC_BYTES);
-  resign(file);
-  ExtrasState decoded{};
-  uint32_t sequence = 0;
-  CHECK(decodeExtrasFile(file.data(), file.size(), decoded, sequence) == DecodeStatus::Invalid);
+  std::vector<uint8_t> current(bytes.begin(), bytes.end() - EXTRAS_CRC_BYTES);
+  std::vector<uint8_t> version1(EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE) - EXTRAS_CRC_BYTES);
+  for (std::vector<uint8_t> file : {current, version1}) {
+    write16(file.data(), 5, static_cast<uint16_t>(read16(file.data(), 5) + 2));
+    file.push_back(0);
+    file.push_back(0);
+    file.resize(file.size() + EXTRAS_CRC_BYTES);
+    resign(file);
+    ExtrasState decoded{};
+    uint32_t sequence = 0;
+    CHECK(decodeExtrasFile(file.data(), file.size(), decoded, sequence) == DecodeStatus::Invalid);
+  }
 }
 
 void encodingIsDeterministic() {
@@ -304,13 +364,16 @@ int main() {
   populatedStateRoundTrips();
   defaultStateRoundTrips();
   headerAndFieldOffsetsArePinned();
+  aVersion1FileKeepsEveryValueAndSwitch();
+  everyVersion1SwitchByteIsKept();
+  unusedSwitchesAreStoredOn();
   encodeRejectsZeroSequenceAndInvalidState();
   everySingleBitFlipIsRejected();
   truncatedOrPaddedFilesAreRejected();
   wrongMagicOrZeroVersionOrZeroSequenceIsRejectedEvenWithAValidCrc();
   aCrcValidButInvalidStateLeavesOutputUntouched();
   aNewerVersionIsReportedNotDecoded();
-  version1WithTheWrongPayloadLengthIsRejected();
+  aKnownVersionWithTheWrongPayloadLengthIsRejected();
   encodingIsDeterministic();
   if (failures == 0) std::printf("PokemonExtrasCodecTest: all checks passed\n");
   return failures == 0 ? 0 : 1;
