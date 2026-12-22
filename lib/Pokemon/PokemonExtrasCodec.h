@@ -10,9 +10,28 @@
 // Versioning is append-only: a later version only adds fields at the end of
 // the payload and bumps `version`; it must still decode every older version
 // (missing tail fields take their ExtrasState defaults). This build writes
-// and reads version 1 only. A file with a newer version is reported as
-// DecodeStatus::NewerVersion so the store can refuse to overwrite it with
-// older data (for example after flashing an older extras build).
+// version 2 and reads versions 1 and 2. A file with a newer version is
+// reported as DecodeStatus::NewerVersion so the store can refuse to overwrite
+// it with older data (for example after flashing an older extras build).
+//
+// History:
+//   1  the first eight features
+//   2  featureMask high byte (switches 8-15)
+//
+// Adding version N (each change that appends data raises it by exactly one):
+//   1. Set EXTRAS_STORE_VERSION to N.
+//   2. Add the new ExtrasState members. Their default must be the right value
+//      for a file that does not have them yet.
+//   3. Add EXTRAS_PAYLOAD_VN_BYTES (version N-1 plus the new fields), extend
+//      extrasPayloadBytes(), and add visitVN() for the new fields only, called
+//      after the earlier visitors when version >= N. Never edit an earlier
+//      visitor or size.
+//   4. A new switch takes the next free featureMask bit. Older files already
+//      hold it as On; to start one Off, clear it when decoding version < N.
+//   5. In PokemonExtrasCodecTest, keep every older version's fixture and add
+//      one for version N-1, written by the encoder before the change.
+//   6. Keep the file within EXTRAS_FILE_READ_MAX_BYTES: an older build treats
+//      a larger file as corrupt, not newer, and would write over it.
 //
 // The .cpp compiles to nothing unless CROSSINK_POKEMON_EXTRAS is defined.
 
@@ -24,12 +43,12 @@
 
 namespace pokemon::extras {
 
-constexpr uint8_t EXTRAS_STORE_VERSION = 1;
+constexpr uint8_t EXTRAS_STORE_VERSION = 2;
 constexpr size_t EXTRAS_HEADER_BYTES = 11;
 constexpr size_t EXTRAS_CRC_BYTES = 4;
 
 // Version 1 payload, field by field (kept next to the encoder for review):
-//   featureMask 1, rngState 4                                        =   5
+//   featureMask low byte 1, rngState 4                                       =   5
 //   eggs: species 2, pages 2, flags 1, misses 1, pendingHatch 4      =  10
 //   streaks: remainder 2, milestone 2, day 4                         =   8
 //   book boss: count 2, hashes 128x4, heldBoss 2, ribbons 2          = 518
@@ -39,11 +58,26 @@ constexpr size_t EXTRAS_CRC_BYTES = 4;
 //   quests: anchor 4, ids 3, progress 3x2, done 1, rewarded 1        =  15
 constexpr size_t EXTRAS_PAYLOAD_V1_BYTES = 5 + 10 + 8 + 518 + 387 + 26 + 5 + 15;  // 974
 constexpr size_t EXTRAS_FILE_V1_BYTES = EXTRAS_HEADER_BYTES + EXTRAS_PAYLOAD_V1_BYTES + EXTRAS_CRC_BYTES;  // 989
+// Version 2 appends: featureMask high byte 1.
+constexpr size_t EXTRAS_PAYLOAD_V2_BYTES = EXTRAS_PAYLOAD_V1_BYTES + 1;  // 975
+
+// The exact payload size of a version this build reads, or 0.
+constexpr size_t extrasPayloadBytes(const uint8_t version) {
+  if (version == 1) return EXTRAS_PAYLOAD_V1_BYTES;
+  if (version == 2) return EXTRAS_PAYLOAD_V2_BYTES;
+  return 0;
+}
+
+// Size of the file this build writes.
+constexpr size_t EXTRAS_FILE_BYTES =
+    EXTRAS_HEADER_BYTES + extrasPayloadBytes(EXTRAS_STORE_VERSION) + EXTRAS_CRC_BYTES;  // 990
+static_assert(extrasPayloadBytes(EXTRAS_STORE_VERSION) != 0);
 // Upper bound the store should read from disk. Leaves room for later
 // versions to append without the reader rejecting the file on size alone.
 constexpr size_t EXTRAS_FILE_READ_MAX_BYTES = 2048;
+static_assert(EXTRAS_FILE_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
 
-using ExtrasFileBytes = std::array<uint8_t, EXTRAS_FILE_V1_BYTES>;
+using ExtrasFileBytes = std::array<uint8_t, EXTRAS_FILE_BYTES>;
 
 enum class DecodeStatus : uint8_t {
   Ok = 0,

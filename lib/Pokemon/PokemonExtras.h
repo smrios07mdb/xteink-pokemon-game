@@ -21,6 +21,9 @@ namespace pokemon::extras {
 // Runtime toggles (Pokemon > Settings > Extras). One bit per feature, stored
 // in the extras file, never in settings.json. The bit positions are part of
 // the extras file format: append new features at the end, never renumber.
+// Unused bits are kept set, so a new switch starts On for every existing file
+// (a switch that should start Off needs the codec to clear it for older
+// versions, see PokemonExtrasCodec.h).
 // ---------------------------------------------------------------------------
 enum class Feature : uint8_t {
   Eggs = 0,
@@ -33,13 +36,17 @@ enum class Feature : uint8_t {
   PartySleepScreen = 7,
 };
 constexpr uint8_t FEATURE_COUNT = 8;
-constexpr uint8_t featureBit(const Feature feature) { return static_cast<uint8_t>(1U << static_cast<uint8_t>(feature)); }
+constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
+static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
+constexpr uint16_t featureBit(const Feature feature) {
+  return static_cast<uint16_t>(1U << static_cast<uint8_t>(feature));
+}
 // All on, except the Party sleep screen (it replaces the configured sleep screen).
-constexpr uint8_t DEFAULT_FEATURE_MASK = static_cast<uint8_t>(0xFFU & ~featureBit(Feature::PartySleepScreen));
+constexpr uint16_t DEFAULT_FEATURE_MASK = static_cast<uint16_t>(0xFFFFU & ~featureBit(Feature::PartySleepScreen));
 
 // ---------------------------------------------------------------------------
 // Capacities and ranges. Changing any of these changes the file layout, so
-// they are frozen for codec version 1.
+// they are frozen: codec versions only append (PokemonExtrasCodec.h).
 // ---------------------------------------------------------------------------
 constexpr size_t REWARDED_BOOK_CAPACITY = 128;  // feature 3: FIFO, oldest dropped when full
 constexpr size_t KINDLE_MARK_CAPACITY = 64;      // feature 5: LRU, least recently used dropped when full
@@ -83,7 +90,8 @@ struct KindleMark {
 // in docs/extras/features/. Zero means "nothing yet" everywhere, so a
 // value-initialised state (plus the default toggles) is the empty state.
 struct ExtrasState {
-  uint8_t featureMask = DEFAULT_FEATURE_MASK;
+  // Low byte: stored where version 1 had it. High byte: appended in version 2.
+  uint16_t featureMask = DEFAULT_FEATURE_MASK;
   uint32_t rngState = 0;  // xorshift32; 0 = not seeded yet (see seedRandom)
 
   // 1. Eggs. An egg is held when eggSpeciesId != 0.

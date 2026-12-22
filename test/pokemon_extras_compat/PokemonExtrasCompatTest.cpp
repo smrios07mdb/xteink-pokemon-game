@@ -1001,6 +1001,9 @@ void runM5Operations(const bool fixture) {
   (void)fixture;
 }
 
+// Every switch this build has is off; the unused ones stay set.
+constexpr uint16_t ALL_FEATURES_OFF = static_cast<uint16_t>(0xFFFFU << pokemon::extras::FEATURE_COUNT);
+
 // Every extras operation there is so far, with the main save checked after each group.
 void runExtrasOperations(const bool fixture) {
   checkMainSave();
@@ -1015,7 +1018,7 @@ void runExtrasOperations(const bool fixture) {
       CHECK(extrasStore.setFeatureEnabled(feature, true));
       CHECK(extrasStore.setFeatureEnabled(feature, false));
     }
-    CHECK(extrasStore.state().featureMask == 0);
+    CHECK(extrasStore.state().featureMask == ALL_FEATURES_OFF);
     // Progress, RNG draws, and a progress reset.
     pokemon::extras::ExtrasState progress = extrasStore.state();
     (void)pokemon::extras::randomBelow(progress, 100);
@@ -1024,7 +1027,7 @@ void runExtrasOperations(const bool fixture) {
     progress.eggPagesRemaining = 100;
     CHECK(extrasStore.commit(progress));
     CHECK(extrasStore.resetProgress());
-    CHECK(extrasStore.state().featureMask == 0);
+    CHECK(extrasStore.state().featureMask == ALL_FEATURES_OFF);
   }
   CHECK(Storage.exists(EXTRAS_PATHS[0]));
   CHECK(snapshotUpstreamFiles() == before);  // extras ops wrote nothing else

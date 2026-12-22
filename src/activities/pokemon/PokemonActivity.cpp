@@ -1070,14 +1070,23 @@ void PokemonActivity::movesetPickInfo(const int index, const pokemon::BattleReco
   moveInfoText(*move, pokemon::maxPpFor(move->pp, entry.ppUp[movesetSlot_]), text, textSize);
 }
 
-// Choice screens show every button at once, except Screen::MovesetPick: a
+// Choice screens show every button at once, except the ones that can outgrow
+// the screen and page (by whole rows) like a list: Screen::MovesetPick (a
 // high-level Pokemon can have more learnable moves than fit above the info
-// panel, so it pages (by whole rows) like a list.
+// panel) and Screen::Extras (one switch per feature).
 int PokemonActivity::choicePageSize() const {
   const int count = logicalCount();
-  if (screen_ != Screen::MovesetPick) return count;
-  const int available = itemPanelRect().y - 8 - listTop();
-  const int rows = std::max(1, available / MENU_GRID_ROW_HEIGHT);
+  int bottom = 0;
+  if (screen_ == Screen::MovesetPick) {
+    bottom = itemPanelRect().y - 8;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  } else if (screen_ == Screen::Extras) {
+    bottom = renderer.getScreenHeight() - UITheme::getInstance().getMetrics().buttonHintsHeight - 8;
+#endif
+  } else {
+    return count;
+  }
+  const int rows = std::max(1, (bottom - listTop()) / MENU_GRID_ROW_HEIGHT);
   return rows * choiceColumns();
 }
 
@@ -4055,7 +4064,7 @@ void PokemonActivity::loop() {
   if (isChoiceButtonScreen()) {
     const int pageSize = choicePageSize();
     if (pageSize < count) {
-      // Paged (MovesetPick): swipe up/down turns the page, as on a list.
+      // Paged (see choicePageSize()): swipe up/down turns the page, as on a list.
       const auto swipe = mappedInput.wasSwipe();
       if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
         selected_ = swipe == MappedInputManager::SwipeDir::Up

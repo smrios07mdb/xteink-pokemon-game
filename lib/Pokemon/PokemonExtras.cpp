@@ -101,9 +101,9 @@ bool isFeatureEnabled(const ExtrasState& state, const Feature feature) {
 
 void setFeatureEnabled(ExtrasState& state, const Feature feature, const bool enabled) {
   if (enabled) {
-    state.featureMask = static_cast<uint8_t>(state.featureMask | featureBit(feature));
+    state.featureMask = static_cast<uint16_t>(state.featureMask | featureBit(feature));
   } else {
-    state.featureMask = static_cast<uint8_t>(state.featureMask & ~featureBit(feature));
+    state.featureMask = static_cast<uint16_t>(state.featureMask & ~featureBit(feature));
   }
 }
 

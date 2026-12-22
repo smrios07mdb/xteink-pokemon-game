@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "../pokemon_extras/PokemonExtrasV1Fixture.h"
 #include "PokemonCrc32.h"
 #include "PokemonExtras.h"
 #include "PokemonExtrasCodec.h"
@@ -59,7 +60,7 @@ void write32(uint8_t* bytes, const size_t offset, const uint32_t value) {
   for (size_t index = 0; index < 4; ++index) bytes[offset + index] = static_cast<uint8_t>(value >> (8U * index));
 }
 
-// A CRC-valid version 2 file (8 payload bytes appended), as a newer extras
+// A CRC-valid version 3 file (8 payload bytes appended), as a newer extras
 // build would write it.
 std::vector<uint8_t> newerVersionFile(const uint32_t sequence) {
   ExtrasState state{};
@@ -67,8 +68,8 @@ std::vector<uint8_t> newerVersionFile(const uint32_t sequence) {
   pokemon::extras::ExtrasFileBytes bytes{};
   CHECK(pokemon::extras::encodeExtrasFile(state, sequence, bytes));
   std::vector<uint8_t> file(bytes.begin(), bytes.end() - pokemon::extras::EXTRAS_CRC_BYTES);
-  file[4] = 2;
-  const uint16_t payload = static_cast<uint16_t>(pokemon::extras::EXTRAS_PAYLOAD_V1_BYTES + 8);
+  file[4] = pokemon::extras::EXTRAS_STORE_VERSION + 1;
+  const uint16_t payload = static_cast<uint16_t>(pokemon::extras::EXTRAS_PAYLOAD_V2_BYTES + 8);
   file[5] = static_cast<uint8_t>(payload);
   file[6] = static_cast<uint8_t>(payload >> 8U);
   for (int extra = 0; extra < 8; ++extra) file.push_back(0x5A);
@@ -114,7 +115,7 @@ void toggleIsPersistedAndAFreshInstanceReadsItBack() {
   }
   CHECK(Storage.exists(STORE_PATH_A));
   CHECK(Storage.exists(STORE_PATH_B));
-  CHECK(readFile(STORE_PATH_A).size() == pokemon::extras::EXTRAS_FILE_V1_BYTES);
+  CHECK(readFile(STORE_PATH_A).size() == pokemon::extras::EXTRAS_FILE_BYTES);
 
   entropyCalls = 0;
   PokemonExtrasStore reader(testEntropy);
@@ -123,6 +124,31 @@ void toggleIsPersistedAndAFreshInstanceReadsItBack() {
   CHECK(reader.isFeatureEnabled(Feature::Streaks));
   CHECK(reader.state().rngState == savedRng);  // the stored stream continues, no re-seed
   CHECK(entropyCalls == 0);
+}
+
+void aVersion1FileOnDiskLoadsAndUpgradesInTheOtherSlot() {
+  Storage.clear();
+  const std::vector<uint8_t> version1(EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE));
+  writeFile(STORE_PATH_A, version1);
+
+  entropyCalls = 0;
+  PokemonExtrasStore store(testEntropy);
+  CHECK(!store.readOnly());
+  CHECK(entropyCalls == 0);
+  CHECK(store.state().featureMask == 0xFFA5);
+  CHECK(store.state().eggSpeciesId == 147);
+  CHECK(store.state().kindleMarkCount == pokemon::extras::KINDLE_MARK_CAPACITY);
+  CHECK(!Storage.exists(STORE_PATH_B));  // loading writes nothing
+
+  const ExtrasState loaded = store.state();
+  CHECK(store.setFeatureEnabled(Feature::Streaks, true));  // -> B, version 2
+  CHECK(readFile(STORE_PATH_A) == version1);
+  CHECK(readFile(STORE_PATH_B)[4] == pokemon::extras::EXTRAS_STORE_VERSION);
+
+  ExtrasState expected = loaded;
+  pokemon::extras::setFeatureEnabled(expected, Feature::Streaks, true);
+  PokemonExtrasStore reader(testEntropy);
+  CHECK(reader.state() == expected);
 }
 
 void successiveWritesAlternateBetweenTheTwoFiles() {
@@ -180,7 +206,7 @@ void invalidFilesAreEmptyExtrasNotAnError() {
 }
 
 void aNewerVersionFileLoadsDefaultsAndIsNeverWritten() {
-  // Newest slot (B, sequence 9) is from a newer build; A holds an older v1 file.
+  // Newest slot (B, sequence 9) is from a newer build; A holds an older file.
   Storage.clear();
   {
     PokemonExtrasStore writer(testEntropy);
@@ -306,6 +332,7 @@ void resetProgressWipesAStoreThatCannotBeRead() {
 int main() {
   missingFilesLoadDefaultsAndWriteNothing();
   toggleIsPersistedAndAFreshInstanceReadsItBack();
+  aVersion1FileOnDiskLoadsAndUpgradesInTheOtherSlot();
   successiveWritesAlternateBetweenTheTwoFiles();
   corruptingTheNewerFileFallsBackToTheOlderOne();
   invalidFilesAreEmptyExtrasNotAnError();

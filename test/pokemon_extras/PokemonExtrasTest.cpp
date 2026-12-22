@@ -36,22 +36,22 @@ void defaultStateIsValidWithEveryFeatureOnExceptSleepScreen() {
   CHECK(isFeatureEnabled(state, Feature::DayCare));
   CHECK(isFeatureEnabled(state, Feature::DailyQuests));
   CHECK(!isFeatureEnabled(state, Feature::PartySleepScreen));
-  CHECK(state.featureMask == 0x7F);
+  CHECK(state.featureMask == 0xFF7F);
 }
 
 void togglesFlipOneBitOnly() {
   ExtrasState state{};
   setFeatureEnabled(state, Feature::DayCare, false);
   CHECK(!isFeatureEnabled(state, Feature::DayCare));
-  CHECK(state.featureMask == (0x7F & ~0x20));
+  CHECK(state.featureMask == (0xFF7F & ~0x20));
   setFeatureEnabled(state, Feature::PartySleepScreen, true);
   CHECK(isFeatureEnabled(state, Feature::PartySleepScreen));
   setFeatureEnabled(state, Feature::DayCare, true);
   setFeatureEnabled(state, Feature::DayCare, true);  // idempotent
-  CHECK(state.featureMask == 0xFF);
+  CHECK(state.featureMask == 0xFFFF);
   for (uint8_t bit = 0; bit < FEATURE_COUNT; ++bit) setFeatureEnabled(state, static_cast<Feature>(bit), false);
-  CHECK(state.featureMask == 0);
-  CHECK(validateExtrasState(state));  // all-off is a valid state
+  CHECK(state.featureMask == 0xFF00);  // unused switches stay On
+  CHECK(validateExtrasState(state));   // all-off is a valid state
 }
 
 void eggInvariants() {
