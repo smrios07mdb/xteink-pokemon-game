@@ -9,11 +9,9 @@
 #include <Memory.h>
 #include <MemoryBudget.h>
 
-#include "CrossPointSettings.h"
 #include "FeatureToggles.h"
 #include "MappedInputManager.h"
 #include "PokemonActivity.h"
-#include "activities/reader/ReaderUtils.h"
 #include "pokemon/PokemonExtrasStore.h"
 #include "pokemon/PokemonService.h"
 
@@ -25,6 +23,10 @@ namespace {
 // there, so only a small reserve has to be internal.
 constexpr size_t GAME_WORKING_BYTES = 32U * 1024U;
 constexpr size_t GAME_INTERNAL_RESERVE = 20U * 1024U;
+
+// What the reader was drawing in. Not the saved reading orientation: the XTC
+// reader never applies that, its pre-rendered pages stay as Home left them.
+GfxRenderer::Orientation orientationBeforeGame = GfxRenderer::Orientation::Portrait;
 
 bool memoryAllowsGame() {
   const MemoryBudget::PoolRequirement screen{sizeof(PokemonActivity) + GAME_WORKING_BYTES, sizeof(PokemonActivity), 0};
@@ -52,6 +54,7 @@ std::unique_ptr<Activity> openGameOverBook(GfxRenderer& renderer, MappedInputMan
     return nullptr;
   }
   devicePokemonService().flushOnExit(millis());
+  orientationBeforeGame = renderer.getOrientation();
   mappedInput.setReaderMode(false);
   mappedInput.setReaderTouchscreenOverride(false);
   return game;
@@ -60,7 +63,7 @@ std::unique_ptr<Activity> openGameOverBook(GfxRenderer& renderer, MappedInputMan
 void returnToBookFromGame(GfxRenderer& renderer, MappedInputManager& mappedInput) {
   mappedInput.setReaderMode(true);
   // The game is portrait only.
-  ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+  renderer.setOrientation(orientationBeforeGame);
   if (features::pokemonGame()) devicePokemonService().beginReadingSession();
 }
 

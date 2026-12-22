@@ -119,6 +119,7 @@ class XtcReaderActivity final : public Activity {
   void openReaderMenu();
 #if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
   void openPokemonOverBook();  // Extras: the reader menu's Pokemon button
+  bool gameCoversReader = false;
 #endif
   void onReaderMenuConfirm(int action);
   void toggleHomeButtonInReader();

@@ -522,6 +522,7 @@ class EpubReaderActivity final : public Activity {
   static std::unique_ptr<Page> reloadDictionaryLookupPageCallback(void* context, int pageOffset);
 #if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
   void openPokemonOverBook();  // Extras: the reader menu's Pokemon button
+  bool gameCoversReader = false;
 #endif
   void onReaderMenuConfirm(EpubReaderMenuAction action, bool returnToReaderMenu = false,
                            const PendingOverlayResume* replacementResume = nullptr);

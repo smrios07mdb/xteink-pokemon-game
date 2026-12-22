@@ -1650,6 +1650,9 @@ void EpubReaderActivity::onInputLockChanged(const bool locked) {
     // reader may prepare the frame main.cpp will paint the lock badge onto.
     if (activityManager.isCurrentActivity(this)) restoreStalePageBufferForInputLock();
   } else {
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    if (gameCoversReader) return;  // time under the game is not reading
+#endif
     resumeReadingPaceTimer("quick_lock");
   }
 }
@@ -4689,7 +4692,9 @@ void EpubReaderActivity::openPokemonOverBook() {
     requestUpdate();
     return;
   }
+  gameCoversReader = true;
   startActivityForResult(std::move(game), [this](const ActivityResult&) {
+    gameCoversReader = false;
     pokemon::returnToBookFromGame(renderer, mappedInput);
     resumeReadingPaceTimer("pokemon_return");
     requestUpdate();

@@ -639,6 +639,9 @@ void XtcReaderActivity::onInputLockChanged(const bool locked) {
   if (locked) {
     pauseReadingStatsTimer("quick_lock");
   } else {
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    if (gameCoversReader) return;  // time under the game is not reading
+#endif
     resumeReadingStatsTimer("quick_lock");
   }
 }
@@ -1096,7 +1099,9 @@ void XtcReaderActivity::openPokemonOverBook() {
     requestUpdate();
     return;
   }
+  gameCoversReader = true;
   startActivityForResult(std::move(game), [this](const ActivityResult&) {
+    gameCoversReader = false;
     pokemon::returnToBookFromGame(renderer, mappedInput);
     resumeReadingStatsTimer("pokemon_return");
     requestUpdate();

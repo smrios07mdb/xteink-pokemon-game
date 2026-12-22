@@ -91,6 +91,9 @@
 #include "activities/reader/QrDisplayActivity.h"
 #include "activities/reader/ReaderButtonShortcuts.h"
 #include "activities/reader/ReaderFontLoading.h"
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+#include "pokemon/PokemonExtrasStore.h"
+#endif
 #include "activities/reader/ReaderUtils.h"
 #include "activities/reader/TxtReaderActivity.h"
 #include "activities/reader/XtcReaderActivity.h"
@@ -10903,6 +10906,14 @@ void prepareSimulatorSmokeState() {
   const bool harness = std::getenv("CROSSINK_SIMULATOR_SMOKE_TEST") || std::getenv("CROSSPOINT_SIM_INPUT_SCRIPT");
   if (harness && !std::getenv("CROSSINK_SIMULATOR_SMOKE_RELEASE_NOTES"))
     APP_STATE.releaseNotesSeen = RELEASE_NOTES_REVISION;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  // The smoke routes address reader menu rows by position, so they run without
+  // the Pokemon button. PokemonDrawerButtonTest covers where it goes.
+  if (std::getenv("CROSSINK_SIMULATOR_SMOKE_TEST") &&
+      !pokemon::devicePokemonExtrasStore().setFeatureEnabled(pokemon::extras::Feature::OpenFromBooks, false)) {
+    LOG_ERR("SMOKE", "Could not switch Open from books off");
+  }
+#endif
 }
 
 #endif
