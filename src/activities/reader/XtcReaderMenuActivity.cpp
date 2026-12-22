@@ -10,6 +10,7 @@
 #include "CrossPointSettings.h"
 #include "FilenameFontSystem.h"
 #include "MappedInputManager.h"
+#include "activities/pokemon/PokemonBookOpen.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
@@ -43,6 +44,9 @@ std::vector<XtcReaderMenuActivity::MenuItem> XtcReaderMenuActivity::buildMenuIte
                                                                                    const bool bookStatsEnabled) {
   std::vector<MenuItem> menuItems;
   menuItems.reserve(kMaxMenuItems);
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (pokemon::openFromBooksShown()) menuItems.push_back({MenuAction::OPEN_POKEMON, StrId::STR_POKEMON});
+#endif
   if (hasChapters) {
     menuItems.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
   }

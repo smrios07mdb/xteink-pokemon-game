@@ -117,6 +117,9 @@ class XtcReaderActivity final : public Activity {
   void deleteBookStats();
   void deleteBookCache();
   void openReaderMenu();
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  void openPokemonOverBook();  // Extras: the reader menu's Pokemon button
+#endif
   void onReaderMenuConfirm(int action);
   void toggleHomeButtonInReader();
   static bool supportsQuickAction(CrossPointSettings::SHORT_PWRBTN action);

@@ -308,6 +308,11 @@ ServiceStatus PokemonService::loadDashboardSnapshot(PokemonDashboardSnapshot& ou
   const PendingEvent* pending = pendingEventFront(state);
   output.pending = pending == nullptr ? PendingEvent{} : *pending;
   output.notice = state.dashboardNotice;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Read from both files; DashboardNotice is never set for the extras ones (SAVE-SAFETY R2).
+  output.waiting = static_cast<extras::WaitingSet>(extras::waitingInSave(state) |
+                                                   extras::waitingInExtras(devicePokemonExtrasStore().state()));
+#endif
   return ServiceStatus::Ok;
 }
 

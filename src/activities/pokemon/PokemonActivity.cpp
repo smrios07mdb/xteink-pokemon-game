@@ -103,6 +103,8 @@ const char* extrasFeatureLabel(const int index) {
       return tr(STR_POKEMON_EXTRAS_DAILY_QUESTS);
     case pokemon::extras::Feature::PartySleepScreen:
       return tr(STR_POKEMON_EXTRAS_PARTY_SLEEP_SCREEN);
+    case pokemon::extras::Feature::OpenFromBooks:
+      return tr(STR_POKEMON_EXTRAS_OPEN_FROM_BOOKS);
   }
   return "";
 }

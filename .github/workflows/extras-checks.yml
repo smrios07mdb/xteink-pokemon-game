@@ -35,6 +35,7 @@ jobs:
           PokemonExtrasTest PokemonExtrasCodecTest PokemonExtrasRulesTest PokemonExtrasLayoutTest
           PokemonExtrasEggsTest PokemonExtrasQuestsTest
           PokemonExtrasKindleTest PokemonExtrasBossTest PokemonExtrasPostGameTest
+          PokemonExtrasWaitingTest
           PokemonExtrasStoreTest PokemonExtrasCompatTest
 
       - name: Run extras tests
@@ -49,6 +50,7 @@ jobs:
           build-tests/pokemon_extras/PokemonExtrasKindleTest
           build-tests/pokemon_extras/PokemonExtrasBossTest
           build-tests/pokemon_extras/PokemonExtrasPostGameTest
+          build-tests/pokemon_extras/PokemonExtrasWaitingTest
           build-tests/pokemon_extras_store/PokemonExtrasStoreTest
           build-tests/pokemon_extras_compat/PokemonExtrasCompatTest
 

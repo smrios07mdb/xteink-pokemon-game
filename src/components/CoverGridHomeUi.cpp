@@ -20,6 +20,7 @@
 #include <cstring>
 
 #include "components/pokemon/PokemonArt.h"
+#include "components/pokemon/PokemonHomeAccessory.h"
 #include "fontIds.h"
 #endif
 
@@ -404,7 +405,13 @@ void CoverGridHomeUi::paintPokemonTile(const fui::Rect rect) {
       if (detail2[0] == '\0') fitText(renderer, UI_10_FONT_ID, hint, textWidth, detail, EpdFontFamily::REGULAR);
     }
   }
-  const int textHeight = lineBold + lineSmall + (detail2[0] != '\0' ? lineSmall : 0);
+  const char* waitingWord = nullptr;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (hasLeader) waitingWord = pokemon::pokemonWaitingLabel(snapshot->waiting);
+#endif
+  // With a word, "! Word" has its own row at the foot of the tile.
+  const int textHeight =
+      lineBold + lineSmall + (detail2[0] != '\0' ? lineSmall : 0) + (waitingWord != nullptr ? lineSmall : 0);
   const int side = std::max(1, std::min<int>(rect.width - 8, rect.height - textHeight - 16));
   const int artX = rect.x + (rect.width - side) / 2;
   const int artY = rect.y + std::max(4, (rect.height - side - textHeight - 4) / 2);
@@ -424,7 +431,19 @@ void CoverGridHomeUi::paintPokemonTile(const fui::Rect rect) {
     renderer.drawText(UI_10_FONT_ID, rect.x + (rect.width - renderer.getTextWidth(UI_10_FONT_ID, line)) / 2, y, line);
     y += lineSmall;
   }
-  if (hasLeader && snapshot->notice != pokemon::DashboardNotice::None) {
+  if (waitingWord != nullptr) {
+    char line[48];
+    char fitted[48];
+    snprintf(line, sizeof(line), "! %s", waitingWord);
+    // The tile is narrow: a long word gives up bold, then size, before letters.
+    int font = UI_10_FONT_ID;
+    EpdFontFamily::Style style = EpdFontFamily::BOLD;
+    if (renderer.getTextWidth(font, line, style) > textWidth) style = EpdFontFamily::REGULAR;
+    if (renderer.getTextWidth(font, line, style) > textWidth) font = SMALL_FONT_ID;
+    fitText(renderer, font, line, textWidth, fitted, style);
+    renderer.drawText(font, rect.x + (rect.width - renderer.getTextWidth(font, fitted, style)) / 2, y, fitted, true,
+                      style);
+  } else if (hasLeader && snapshot->notice != pokemon::DashboardNotice::None) {
     renderer.drawText(UI_12_FONT_ID, rect.right() - 14, rect.y + 4, "!", true, EpdFontFamily::BOLD);
   }
 }
