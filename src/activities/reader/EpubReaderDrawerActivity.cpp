@@ -28,6 +28,7 @@
 #include "ReaderUtils.h"
 #include "SettingsList.h"
 #include "StablePageSelectionModel.h"
+#include "activities/pokemon/PokemonBookOpen.h"
 #include "activities/reader/ControlsOptionsActivity.h"
 #include "activities/settings/StatusBarSettingsActivity.h"
 #include "util/ImageDisplayMode.h"
@@ -509,9 +510,19 @@ void EpubReaderDrawerActivity::onEnter() {
   }
   if (mappedInput.hasTouchHardware()) mappedInput.setReaderTouchscreenOverride(true);
 
-  const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(
-      {hasFootnotes, hasDictionary, hasBookmarks, hasClippings, showReadingPaceReset, stablePageCount > 0,
-       !mappedInput.hasTouchHardware(), globalStatsEnabled, bookStatsEnabled});
+  ReaderDrawerAvailability available{hasFootnotes,
+                                     hasDictionary,
+                                     hasBookmarks,
+                                     hasClippings,
+                                     showReadingPaceReset,
+                                     stablePageCount > 0,
+                                     !mappedInput.hasTouchHardware(),
+                                     globalStatsEnabled,
+                                     bookStatsEnabled};
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  available.openPokemon = pokemon::openFromBooksShown();
+#endif
+  const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(available);
   for (size_t tab = 0; tab < rootRows.size(); ++tab) {
     rootRows[tab].reserve(catalog[tab].count);
     rootRows[tab].assign(catalog[tab].items.begin(), catalog[tab].items.begin() + catalog[tab].count);
@@ -1886,6 +1897,11 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
     case RowId::ResetBookReaderSettings:
       closeAndReturn(false, EpubReaderMenuAction::RESET_BOOK_READER_SETTINGS);
       return;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    case RowId::Pokemon:
+      closeAndReturn(false, EpubReaderMenuAction::OPEN_POKEMON, false);
+      return;
+#endif
     case RowId::TextAa:
     case RowId::Focus:
     case RowId::GuideDots:
@@ -3180,6 +3196,10 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
       return isCurrentPageBookmarked ? tr(STR_REMOVE_BOOKMARK) : tr(STR_ADD_BOOKMARK);
     case RowId::ViewBookmarks:
       return tr(STR_VIEW_BOOKMARKS);
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    case RowId::Pokemon:
+      return tr(STR_POKEMON);
+#endif
     case RowId::Screenshot:
       return tr(STR_SCREENSHOT_BUTTON);
     case RowId::DisplayQr:

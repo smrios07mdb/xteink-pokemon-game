@@ -23,6 +23,9 @@ class XtcReaderMenuActivity final : public Activity {
     SEND_NEARBY_BOOK,
     DISABLE_TOUCHSCREEN,
     GO_TO_PERCENT,
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    OPEN_POKEMON,
+#endif
   };
 
   XtcReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string title, bool hasChapters,
@@ -37,9 +40,9 @@ class XtcReaderMenuActivity final : public Activity {
   bool allowGlobalHomeGesture() const override { return false; }
 
  private:
-  using UiHost = UiAppHost<9, 2>;
+  using UiHost = UiAppHost<10, 2>;
   using UiApp = UiHost::App;
-  static constexpr size_t kMaxMenuItems = 9;
+  static constexpr size_t kMaxMenuItems = 10;
 
   struct MenuItem {
     MenuAction action;

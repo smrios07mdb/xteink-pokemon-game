@@ -35,6 +35,9 @@ enum class EpubReaderMenuAction : uint8_t {
   SET_BOOK_DICTIONARY,
   STATUS_BAR_SETTINGS,
   RESET_BOOK_READER_SETTINGS,
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  OPEN_POKEMON,
+#endif
 };
 
 enum class ReaderDrawerTab : uint8_t { Font = 0, Layout = 1, More = 2, Location = 3, Settings = 4, Count };
@@ -153,6 +156,9 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   SyncProgress,
   NearbyPositionSync,
   SendNearbyBook,
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  Pokemon,
+#endif
 };
 
 struct ReaderDrawerAvailability {
@@ -165,6 +171,9 @@ struct ReaderDrawerAvailability {
   bool buttonDevice = false;
   bool globalStatsEnabled = true;
   bool bookStatsEnabled = true;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  bool openPokemon = false;  // the Pokemon button, on the tab the menu opens with
+#endif
 };
 
 struct ReaderDrawerTabCatalog {
@@ -179,6 +188,9 @@ using ReaderDrawerCatalog = std::array<ReaderDrawerTabCatalog, READER_DRAWER_TAB
 constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailability available) {
   ReaderDrawerCatalog catalog{};
   auto& font = catalog[static_cast<size_t>(ReaderDrawerTab::Font)];
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (available.openPokemon && !available.buttonDevice) font.add(ReaderDrawerCatalogItem::Pokemon);
+#endif
   font.add(ReaderDrawerCatalogItem::ReaderFont);
 #if CROSSINK_SCALABLE_FONTS
   font.add(ReaderDrawerCatalogItem::PublisherFonts);
@@ -201,6 +213,9 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   layout.add(ReaderDrawerCatalogItem::EmbeddedStyle);
 
   auto& more = catalog[static_cast<size_t>(ReaderDrawerTab::More)];
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (available.openPokemon && available.buttonDevice) more.add(ReaderDrawerCatalogItem::Pokemon);
+#endif
   if (available.hasDictionary) {
     more.add(ReaderDrawerCatalogItem::Lookup);
     more.add(ReaderDrawerCatalogItem::LookupHistory);

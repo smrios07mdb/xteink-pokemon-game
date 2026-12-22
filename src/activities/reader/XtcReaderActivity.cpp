@@ -41,6 +41,7 @@
 #include "pokemon/PokemonService.h"
 #endif
 #if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+#include "activities/pokemon/PokemonBookOpen.h"
 #include "pokemon/PokemonExtrasHooks.h"
 #endif
 #include "util/BookCacheUtils.h"
@@ -638,6 +639,9 @@ void XtcReaderActivity::onInputLockChanged(const bool locked) {
   if (locked) {
     pauseReadingStatsTimer("quick_lock");
   } else {
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    if (gameCoversReader) return;  // time under the game is not reading
+#endif
     resumeReadingStatsTimer("quick_lock");
   }
 }
@@ -1082,6 +1086,29 @@ void XtcReaderActivity::deleteBookCache() {
       });
 }
 
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+// The stats timer is still paused from openReaderMenu().
+void XtcReaderActivity::openPokemonOverBook() {
+  saveProgress(currentPage);
+  auto game = pokemon::openGameOverBook(renderer, mappedInput);
+  if (!game) {
+    requestUpdateAndWait();
+    drawToast(renderer, tr(STR_POKEMON_LOW_MEMORY));
+    delay(1500);
+    resumeReadingStatsTimer("pokemon_low_memory");
+    requestUpdate();
+    return;
+  }
+  gameCoversReader = true;
+  startActivityForResult(std::move(game), [this](const ActivityResult&) {
+    gameCoversReader = false;
+    pokemon::returnToBookFromGame(renderer, mappedInput);
+    resumeReadingStatsTimer("pokemon_return");
+    requestUpdate();
+  });
+}
+#endif
+
 void XtcReaderActivity::onReaderMenuConfirm(const int action) {
   switch (static_cast<XtcReaderMenuActivity::MenuAction>(action)) {
     case XtcReaderMenuActivity::MenuAction::SELECT_CHAPTER:
@@ -1123,6 +1150,11 @@ void XtcReaderActivity::onReaderMenuConfirm(const int action) {
       return;
     case XtcReaderMenuActivity::MenuAction::DISABLE_TOUCHSCREEN:
       break;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    case XtcReaderMenuActivity::MenuAction::OPEN_POKEMON:
+      openPokemonOverBook();
+      break;
+#endif
   }
 }
 

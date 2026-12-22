@@ -16,12 +16,6 @@
 #include "components/UiAppHelpers.h"
 #include "components/icons/homeExtraIcons.h"
 #include "fontIds.h"
-#if defined(CROSSINK_POKEMON_EXTRAS)
-#include <PokemonExtrasEggs.h>
-#include <PokemonExtrasQuests.h>
-
-#include "pokemon/PokemonExtrasStore.h"
-#endif
 
 namespace pokemon {
 namespace {
@@ -49,6 +43,28 @@ bool pokemonHomeAccessorySupported(const uint8_t theme) {
          selected == CrossPointSettings::UI_THEME::LYRA_CAROUSEL ||
          selected == CrossPointSettings::UI_THEME::ROUNDEDRAFF;
 }
+
+#if defined(CROSSINK_POKEMON_EXTRAS)
+const char* pokemonWaitingLabel(const extras::WaitingSet waiting) {
+  switch (extras::mostUrgentWaiting(waiting)) {
+    case extras::Waiting::EggReady:
+      return tr(STR_POKEMON_WAITING_EGG);
+    case extras::Waiting::QuestReward:
+      return tr(STR_POKEMON_WAITING_QUEST);
+    case extras::Waiting::Trainer:
+      return tr(STR_POKEMON_WAITING_TRAINER);
+    case extras::Waiting::NewPokemon:
+      return tr(STR_POKEMON_WAITING_NEW_POKEMON);
+    case extras::Waiting::Evolution:
+      return tr(STR_POKEMON_WAITING_EVOLUTION);
+    case extras::Waiting::NewMove:
+      return tr(STR_POKEMON_WAITING_MOVE);
+    case extras::Waiting::Count:
+      break;
+  }
+  return nullptr;
+}
+#endif
 
 void drawPokemonHomeAccessory(const GfxRenderer& renderer, const PokemonDashboardSnapshot& snapshot,
                               const Rect bounds) {
@@ -90,6 +106,29 @@ void drawPokemonHomeAccessory(const GfxRenderer& renderer, const PokemonDashboar
 
   const int top = bounds.y + 5;
   const int bottom = bounds.y + bounds.height / 2 + 1;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Something with a word is waiting: name and XP on the left, level and
+  // "! Word" flush right, so the word never cuts into the numbers.
+  if (const char* word = pokemonWaitingLabel(snapshot.waiting)) {
+    char waitingText[48];
+    snprintf(waitingText, sizeof(waitingText), "! %s", word);
+    const int left = bounds.x + layout.identity.x;
+    const int right = bounds.x + bounds.width - 22;  // the right edge of the Home menu rows
+    const int levelWidth = renderer.getTextWidth(UI_10_FONT_ID, levelText);
+    const int waitingWidth = renderer.getTextWidth(UI_10_FONT_ID, waitingText, EpdFontFamily::BOLD);
+    const char* name = snapshot.leader.nickname[0] != '\0' ? snapshot.leader.nickname.data() : speciesLabel;
+    char nameFit[40];
+    char xpShort[40];
+    renderer.drawText(UI_12_FONT_ID, left, top,
+                      fit(renderer, UI_12_FONT_ID, name, right - left - levelWidth - 8, nameFit, EpdFontFamily::BOLD),
+                      true, EpdFontFamily::BOLD);
+    renderer.drawText(UI_10_FONT_ID, right - levelWidth, top, levelText);
+    renderer.drawText(UI_10_FONT_ID, left, bottom,
+                      fit(renderer, UI_10_FONT_ID, xpText, right - left - waitingWidth - 8, xpShort));
+    renderer.drawText(UI_10_FONT_ID, right - waitingWidth, bottom, waitingText, true, EpdFontFamily::BOLD);
+    return;
+  }
+#endif
   char speciesFit[40];
   char levelFit[24];
   char xpFit[40];
@@ -106,17 +145,7 @@ void drawPokemonHomeAccessory(const GfxRenderer& renderer, const PokemonDashboar
                     fit(renderer, UI_10_FONT_ID, levelText, layout.level.width, levelFit));
   renderer.drawText(UI_10_FONT_ID, bounds.x + layout.xp.x, bottom,
                     fit(renderer, UI_10_FONT_ID, xpText, layout.xp.width, xpFit));
-  bool showNotice = snapshot.notice != DashboardNotice::None;
-#if defined(CROSSINK_POKEMON_EXTRAS)
-  // Extras M3: an egg ready to hatch or a quest reward to claim. Read from the
-  // extras file only; DashboardNotice is never set for it (SAVE-SAFETY R2).
-  if (!showNotice) {
-    auto& extrasStore = devicePokemonExtrasStore();
-    showNotice = (extrasStore.isFeatureEnabled(extras::Feature::Eggs) && extras::isEggReadyToHatch(extrasStore.state())) ||
-                 extras::questRewardsReadyMask(extrasStore.state()) != 0;
-  }
-#endif
-  if (showNotice) {
+  if (snapshot.notice != DashboardNotice::None) {
     constexpr const char* indicator = "!";
     const int noticeX =
         bounds.x + layout.notice.x +

@@ -89,6 +89,7 @@
 #include "pokemon/PokemonService.h"
 #endif
 #if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+#include "activities/pokemon/PokemonBookOpen.h"
 #include "pokemon/PokemonExtrasHooks.h"
 #endif
 #include "sync/BookSyncFile.h"
@@ -1649,6 +1650,9 @@ void EpubReaderActivity::onInputLockChanged(const bool locked) {
     // reader may prepare the frame main.cpp will paint the lock badge onto.
     if (activityManager.isCurrentActivity(this)) restoreStalePageBufferForInputLock();
   } else {
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    if (gameCoversReader) return;  // time under the game is not reading
+#endif
     resumeReadingPaceTimer("quick_lock");
   }
 }
@@ -4664,8 +4668,39 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
     case EpubReaderMenuAction::ROTATE_SCREEN:
     case EpubReaderMenuAction::READER_OPTIONS:
       break;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    case EpubReaderMenuAction::OPEN_POKEMON:
+      openPokemonOverBook();
+      break;
+#endif
   }
 }
+
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+void EpubReaderActivity::openPokemonOverBook() {
+  // Reading time up to here is the book's; time in the game is nobody's.
+  automaticPageTurnActive = false;
+  pauseReadingPaceTimer("pokemon");
+  if (!saveReadingProgress()) LOG_ERR("ERS", "Failed to save reader progress before opening Pokemon");
+  auto game = pokemon::openGameOverBook(renderer, mappedInput);
+  if (!game) {
+    // Put the page back under the message: the menu's pixels are still up.
+    requestUpdateAndWait();
+    drawToast(renderer, tr(STR_POKEMON_LOW_MEMORY));
+    delay(1500);
+    resumeReadingPaceTimer("pokemon_low_memory");
+    requestUpdate();
+    return;
+  }
+  gameCoversReader = true;
+  startActivityForResult(std::move(game), [this](const ActivityResult&) {
+    gameCoversReader = false;
+    pokemon::returnToBookFromGame(renderer, mappedInput);
+    resumeReadingPaceTimer("pokemon_return");
+    requestUpdate();
+  });
+}
+#endif
 
 std::unique_ptr<Activity> EpubReaderActivity::createFrontlightReadingStatsActivity() {
   if (!statsTrackingActive) return {};

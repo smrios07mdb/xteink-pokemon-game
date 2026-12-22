@@ -18,6 +18,7 @@
 #include <PokemonExtrasPostGame.h>
 #include <PokemonExtrasQuests.h>
 #include <PokemonExtrasRules.h>
+#include <PokemonExtrasWaiting.h>
 #endif
 
 namespace pokemon {
@@ -96,6 +97,9 @@ struct PokemonDashboardSnapshot {
   PokemonRecord leader{};
   PendingEvent pending{};
   DashboardNotice notice = DashboardNotice::None;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  extras::WaitingSet waiting = 0;  // the word next to the "!"
+#endif
 };
 
 class PokemonService {

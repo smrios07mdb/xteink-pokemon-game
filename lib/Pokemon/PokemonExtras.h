@@ -34,8 +34,9 @@ enum class Feature : uint8_t {
   DayCare = 5,
   DailyQuests = 6,
   PartySleepScreen = 7,
+  OpenFromBooks = 8,  // the Pokemon button in the reader menus
 };
-constexpr uint8_t FEATURE_COUNT = 8;
+constexpr uint8_t FEATURE_COUNT = 9;
 constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
 static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
 constexpr uint16_t featureBit(const Feature feature) {
