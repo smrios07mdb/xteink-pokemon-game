@@ -6798,7 +6798,7 @@ void PokemonActivity::renderHeaderAndHints() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     return;
   }
-  char pcTitleBuffer[32];
+  char titleBuffer[32];
   const char* title = tr(STR_POKEMON);
   if (screen_ == Screen::Party || screen_ == Screen::Move || screen_ == Screen::ItemTarget)
     title = tr(STR_POKEMON_PARTY);
@@ -6807,9 +6807,9 @@ void PokemonActivity::renderHeaderAndHints() {
     // the party, so the remainder is exactly what's actually sitting in the
     // Box - the same count the resolveEncounter() capacity gate checks.
     const uint32_t boxCount = snapshot_.ownedCount - snapshot_.partyCount;
-    snprintf(pcTitleBuffer, sizeof(pcTitleBuffer), tr(STR_POKEMON_PC_BOX_WITH_COUNT), boxCount,
+    snprintf(titleBuffer, sizeof(titleBuffer), tr(STR_POKEMON_PC_BOX_WITH_COUNT), boxCount,
              pokemon::PC_BOX_MAX_RECORDS);
-    title = pcTitleBuffer;
+    title = titleBuffer;
   }
   else if (screen_ == Screen::Bag)
     title = tr(STR_POKEMON_BAG);
@@ -6841,9 +6841,17 @@ void PokemonActivity::renderHeaderAndHints() {
   else if (screen_ == Screen::Settings || screen_ == Screen::ResetFirst || screen_ == Screen::ResetFinal)
     title = tr(STR_POKEMON_SETTINGS);
 #if defined(CROSSINK_POKEMON_EXTRAS)
-  else if (screen_ == Screen::Extras)
+  else if (screen_ == Screen::Extras) {
     title = tr(STR_POKEMON_EXTRAS);
-  else if (screen_ == Screen::Quests)
+    // More switches than fit: say which page this is, or the rest look missing.
+    const int count = logicalCount();
+    const int pageSize = choicePageSize();
+    if (pageSize < count) {
+      snprintf(titleBuffer, sizeof(titleBuffer), "%s %d/%d", title, choicePageStart() / pageSize + 1,
+               (count + pageSize - 1) / pageSize);
+      title = titleBuffer;
+    }
+  } else if (screen_ == Screen::Quests)
     title = tr(STR_POKEMON_QUESTS);
   else if (screen_ == Screen::Tower)
     title = tr(STR_POKEMON_BATTLE_TOWER);

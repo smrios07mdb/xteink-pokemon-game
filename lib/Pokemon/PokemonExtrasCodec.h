@@ -48,7 +48,7 @@ constexpr size_t EXTRAS_HEADER_BYTES = 11;
 constexpr size_t EXTRAS_CRC_BYTES = 4;
 
 // Version 1 payload, field by field (kept next to the encoder for review):
-//   featureMask low byte 1, rngState 4                                       =   5
+//   featureMask low byte 1, rngState 4                               =   5
 //   eggs: species 2, pages 2, flags 1, misses 1, pendingHatch 4      =  10
 //   streaks: remainder 2, milestone 2, day 4                         =   8
 //   book boss: count 2, hashes 128x4, heldBoss 2, ribbons 2          = 518
