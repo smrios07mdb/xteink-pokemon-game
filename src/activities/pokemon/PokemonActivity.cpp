@@ -1552,7 +1552,8 @@ void PokemonActivity::finishRivalBattle(const bool won, const bool playerAlsoFai
     snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_TRAINER_LEFT_ITEM), name,
              itemName(static_cast<pokemon::EvolutionItem>(reward)));
   }
-  showMessage(line, Screen::Menu);
+  // The XP may have queued an evolution or a new move: go to it, as after a road trainer.
+  showMessage(line, pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
 }
 
 // The Champion's picture and "Blue wants to battle!".
