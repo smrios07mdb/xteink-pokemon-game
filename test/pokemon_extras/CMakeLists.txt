@@ -196,3 +196,30 @@ target_include_directories(PokemonExtrasRivalTest PRIVATE
 target_compile_definitions(PokemonExtrasRivalTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
 target_link_libraries(PokemonExtrasRivalTest PRIVATE crosspoint_test_common)
 add_test(NAME PokemonExtrasRivalTest COMMAND PokemonExtrasRivalTest)
+
+# Traders (13-traders.md).
+add_executable(PokemonExtrasTradeTest
+  PokemonExtrasTradeTest.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtras.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasRules.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasTrade.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonTypes.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonSpecies.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonGame.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonItemData.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonMoveData.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonBaseStats.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonLearnsets.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonGymData.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonTypeChart.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonBattle.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonTrainers.cpp
+)
+add_dependencies(PokemonExtrasTradeTest PokemonServiceTest)
+target_include_directories(PokemonExtrasTradeTest PRIVATE
+  "${REPO_ROOT}/lib/Pokemon"
+  "${POKEMON_EXTRAS_POSTGAME_GENERATED_DIR}"
+)
+target_compile_definitions(PokemonExtrasTradeTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
+target_link_libraries(PokemonExtrasTradeTest PRIVATE crosspoint_test_common)
+add_test(NAME PokemonExtrasTradeTest COMMAND PokemonExtrasTradeTest)

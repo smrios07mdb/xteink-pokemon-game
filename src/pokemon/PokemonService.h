@@ -19,6 +19,7 @@
 #include <PokemonExtrasRival.h>
 #include <PokemonExtrasQuests.h>
 #include <PokemonExtrasRules.h>
+#include <PokemonExtrasTrade.h>
 #include <PokemonExtrasWaiting.h>
 #endif
 
@@ -487,6 +488,22 @@ class PokemonService {
   // NotApplicable: he does not wait at `point`. `rewardItemId` 0 = none.
   ServiceStatus noteExtrasRivalWin(uint8_t point, uint32_t recordId, uint32_t xp, uint8_t rewardLevel,
                                    uint8_t& rewardItemId);
+
+  // Extras traders (docs/extras/features/13-traders.md), also in
+  // PokemonServiceExtras.cpp. The one extra that may replace a Pokemon
+  // (SAVE-SAFETY R3, R7).
+  //
+  // Menu and Trade screen: the offer waiting for an answer. An offer whose
+  // Pokemon no longer fits is dropped here. NotApplicable: none.
+  ServiceStatus loadExtrasTrade(extras::TradeOffer& offer);
+  // The player said Trade, then Yes to `shown`. Checks the Pokemon again, then
+  // extras (intent), one main-save Replace under the same record id, fresh
+  // moves, battle state and hidden stats, extras (done). A crash in between is
+  // settled the next time the save is opened. NotApplicable: the offer is no
+  // longer what was shown; nothing in the main save changed.
+  ServiceStatus acceptExtrasTrade(const extras::TradeOffer& shown);
+  // "No thanks": extras only.
+  ServiceStatus declineExtrasTrade();
 #endif
 
  private:
@@ -566,6 +583,14 @@ class PokemonService {
   // M3: settles a hatch cut off between its commits (docs/extras/M3-HOOKS.md
   // section 1). Runs first in every extras entry point while one is pending.
   void settleExtrasPendingHatch();
+  // Traders: reads the open offer without changing anything. NotApplicable:
+  // none, or its Pokemon no longer fits. StorageError: could not tell.
+  ServiceStatus peekExtrasTrade(const PokemonState& mainState, extras::TradeOffer& offer);
+  // Finishes or clears a trade cut off between its writes. Runs whenever the
+  // save is opened or used; one memory check when nothing is pending.
+  void settleExtrasPendingTrade();
+  // No old moves, battle state or hidden stats under a traded record id.
+  bool resetTradedSideData(uint32_t recordId);
   // M3 quest events (section 5): load extras, apply, commit if changed. Best
   // effort: a failure never blocks the battle or catch that triggered it.
   void applyExtrasQuestEvent(uint8_t (*event)(extras::ExtrasState&, bool), bool argument);

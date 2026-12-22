@@ -616,6 +616,31 @@ bool PokemonStore::loadOwnedEvolutionNeeds(OwnedEvolutionNeeds& output) const {
   return file.close();
 }
 
+#if defined(CROSSINK_POKEMON_EXTRAS)
+bool PokemonStore::visitRecords(void (*visit)(void* context, const PokemonRecord& record), void* context) const {
+  if (!ready_ || visit == nullptr) return false;
+  const char* path = activeIsA_ ? STORE_PATH_A : STORE_PATH_B;
+  FsFile file = Storage.open(path, O_RDONLY);
+  if (!file || !file.seek(recordsOffset(activeHeader_))) {
+    LOG_ERR("PokemonStore", "Failed to open active records");
+    file.close();
+    return false;
+  }
+  BatchedRecordReader reader(file, activeHeader_.recordCount);
+  for (uint32_t index = 0; index < activeHeader_.recordCount; ++index) {
+    RecordBytes bytes{};
+    PokemonRecord record{};
+    if (!reader.next(bytes) || !decodeRecord(bytes, record)) {
+      LOG_ERR("PokemonStore", "Failed to visit active records");
+      file.close();
+      return false;
+    }
+    visit(context, record);
+  }
+  return file.close();
+}
+#endif
+
 bool PokemonStore::readPcPage(const PcOrder order, size_t offset, const std::span<PokemonRecord> output,
                               size_t& count) const {
   count = 0;

@@ -60,6 +60,11 @@ class PokemonStore {
   bool readRecords(std::span<const uint32_t> recordIds, std::span<PokemonRecord> output) const;
   bool loadOwnedEvolutionNeeds(OwnedEvolutionNeeds& output) const;
   bool readPcPage(PcOrder order, size_t offset, std::span<PokemonRecord> output, size_t& count) const;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Extras (traders): every record once, in id order, in one forward scan. The
+  // visitor must not use the store. False when the scan stopped on a read error.
+  bool visitRecords(void (*visit)(void* context, const PokemonRecord& record), void* context) const;
+#endif
   bool commit(const PokemonState& state, const RecordMutation& mutation = {});
   bool reset();
 

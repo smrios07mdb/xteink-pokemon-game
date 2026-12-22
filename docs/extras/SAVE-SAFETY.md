@@ -27,6 +27,9 @@ Extras writes exactly one new pair: `pokemon-extras-a.bin` / `pokemon-extras-b.b
   appended exactly like a catch (`Origin::Caught`). Bonus XP goes through `awardFixedXp`. A boss is
   an ordinary `PendingEventKind::Encounter`. Items go through the existing bag grant. If a feature
   seems to need a new kind of main-save write, stop and ask.
+  Approved by Sergio: a trade the player confirms twice (Trade, then Yes) may replace the one Box
+  Pokémon named on that screen, in one main-save write. No other extra may remove or overwrite a
+  Pokémon.
 - **R4. Reading stats and sync state are read-only.** Extras may call existing loaders
   (`GlobalReadingStats::load()`, `currentReadingStreak()`, `DailyReadingStats::summarize()`, per-book
   stats readers). Extras never calls a save/record function on them and never changes what the
@@ -40,6 +43,9 @@ Extras writes exactly one new pair: `pokemon-extras-a.bin` / `pokemon-extras-b.b
   save. Each spec says how (see the "Crash safety" line in 01-eggs.md for the pattern).
 - **R7. Nothing destructive.** No extras feature releases, deletes, or overwrites a Pokémon, an
   item count downward, or a badge. (Nuzlocke, the one feature that would, is deferred.)
+  Approved by Sergio: a trade the player confirms twice (Trade, then Yes) may replace the one Box
+  Pokémon named on that screen, in one main-save write. No other extra may remove or overwrite a
+  Pokémon.
 - **R8. Save Transfer stays as is.** Do not add extras files to the transfer bundle allowlist
   (file ids 0–12). Extras do not travel in v1.
 - **R9. Updater points at the fork** (PLAN M0 step 3), so Check for Updates cannot silently replace

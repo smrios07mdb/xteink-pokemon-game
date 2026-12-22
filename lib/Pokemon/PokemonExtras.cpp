@@ -21,6 +21,22 @@ uint32_t randomBelowThunk(void* context, const uint32_t upperExclusive) {
   return randomBelow(*static_cast<ExtrasState*>(context), upperExclusive);
 }
 
+// By number, not speciesData(): this file is linked without the species table.
+bool isTradeSpecies(const uint16_t speciesId) {
+  const bool legendary = (speciesId >= 144 && speciesId <= 146) || speciesId >= 150;
+  return speciesId >= 1 && speciesId <= KANTO_SPECIES_COUNT && !legendary;
+}
+
+bool tradeValid(const ExtrasState& state) {
+  if (state.tradeAskedRecordId == 0) {
+    return state.tradeAskedSpeciesId == 0 && state.tradeOfferedSpeciesId == 0 && state.tradeOfferedGender == 0 &&
+           state.tradePending == 0;
+  }
+  return isTradeSpecies(state.tradeAskedSpeciesId) && isTradeSpecies(state.tradeOfferedSpeciesId) &&
+         state.tradeAskedSpeciesId != state.tradeOfferedSpeciesId &&
+         state.tradeOfferedGender <= static_cast<uint8_t>(Gender::Genderless) && state.tradePending <= 1;
+}
+
 bool questsValid(const ExtrasState& state) {
   size_t chosen = 0;
   for (size_t slot = 0; slot < DAILY_QUEST_SLOTS; ++slot) {
@@ -93,6 +109,9 @@ bool validateExtrasState(const ExtrasState& state) {
 
   // Rival
   if (state.rivalPointWon > RIVAL_POINT_COUNT) return false;
+
+  // Traders
+  if (!tradeValid(state)) return false;
 
   // 8. Daily quests
   return questsValid(state);
