@@ -35,8 +35,9 @@ enum class Feature : uint8_t {
   DailyQuests = 6,
   PartySleepScreen = 7,
   OpenFromBooks = 8,  // the Pokemon button in the reader menus
+  Rival = 9,
 };
-constexpr uint8_t FEATURE_COUNT = 9;
+constexpr uint8_t FEATURE_COUNT = 10;
 constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
 static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
 constexpr uint16_t featureBit(const Feature feature) {
@@ -56,6 +57,7 @@ constexpr size_t DAILY_QUEST_SLOTS = 3;          // feature 8
 constexpr uint16_t EGG_MAX_PAGES = 1200;         // feature 1: rarest egg
 constexpr uint8_t EGG_MAX_MISSES = 3;            // feature 1: guaranteed find after 3 misses
 constexpr uint8_t BATTLE_PASS_CAP = 3;           // feature 6
+constexpr uint8_t RIVAL_POINT_COUNT = 5;         // rival battles: 1, 3, 5, 8 badges, after the Champion
 constexpr uint16_t PERMILLE = 1000;
 
 // Egg flag bits (eggFlags).
@@ -136,6 +138,9 @@ struct ExtrasState {
   std::array<uint16_t, DAILY_QUEST_SLOTS> questProgress{};
   uint8_t questDoneMask = 0;
   uint8_t questRewardedMask = 0;
+
+  // Rival (appended in version 3). The highest point won, 0 = none yet.
+  uint8_t rivalPointWon = 0;
 
   bool operator==(const ExtrasState&) const = default;
 };

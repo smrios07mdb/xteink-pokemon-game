@@ -298,6 +298,20 @@ class PokemonActivity final : public Activity {
   bool showExtrasNotices();
   // What menu open does after the notices (or right away without them).
   void continueInitialScreen();
+  // Rival (docs/extras/features/12-rival.md): the Menu's last button while he
+  // waits; -1 otherwise. Tapping it starts the battle.
+  int menuRivalIndex() const;
+  void drawRivalButton(const Rect& cell, bool selected);
+  void startRivalBattle();
+  void finishRivalBattle(bool won, bool playerAlsoFainted);
+  // The player's starter species, also from a save too old to have noted it.
+  uint16_t playerStarterSpecies();
+  // Starts a battle on the road-trainer path against challengeTeam(), with
+  // towerBattle_ or rivalPoint_ already set. Clears them when it cannot start.
+  bool enterExtrasTrainerBattle(uint8_t healCharges);
+  // XP for beating a whole team at once: battleVictoryXp per member, for the
+  // Pokemon that finished the battle.
+  uint32_t teamVictoryXp(std::span<const pokemon::GymTeamMember> team) const;
   // M5 (docs/extras/M5-HOOKS.md): post-game rematches and Battle Tower.
   bool postGameShown() const;
   uint8_t partyTopLevel() const;
@@ -371,6 +385,9 @@ class PokemonActivity final : public Activity {
   uint8_t confirmRematchGym_ = 0;  // the gym Screen::RematchConfirm asks about
   pokemon::extras::RematchTeam rematchTeam_{};
   bool towerBattle_ = false;
+  // The rival point being fought (0 = none), also on the road-trainer path.
+  // His team can have six, so it sits in rematchTeam_.
+  uint8_t rivalPoint_ = 0;
 #endif
   char message_[192]{};  // long enough for a 32-byte nickname inside a translated (up to ~2 bytes per letter) sentence
   pokemon::BattleCombatant battlePlayer_{};

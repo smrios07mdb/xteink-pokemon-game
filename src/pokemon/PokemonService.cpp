@@ -312,6 +312,7 @@ ServiceStatus PokemonService::loadDashboardSnapshot(PokemonDashboardSnapshot& ou
   // Read from both files; DashboardNotice is never set for the extras ones (SAVE-SAFETY R2).
   output.waiting = static_cast<extras::WaitingSet>(extras::waitingInSave(state) |
                                                    extras::waitingInExtras(devicePokemonExtrasStore().state()));
+  if (extrasRivalPoint(state) != 0) output.waiting |= extras::waitingBit(extras::Waiting::Rival);
 #endif
   return ServiceStatus::Ok;
 }

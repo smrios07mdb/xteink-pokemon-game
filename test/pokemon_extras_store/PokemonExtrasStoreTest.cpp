@@ -60,7 +60,7 @@ void write32(uint8_t* bytes, const size_t offset, const uint32_t value) {
   for (size_t index = 0; index < 4; ++index) bytes[offset + index] = static_cast<uint8_t>(value >> (8U * index));
 }
 
-// A CRC-valid version 3 file (8 payload bytes appended), as a newer extras
+// A CRC-valid file of the next version (8 payload bytes appended), as a newer extras
 // build would write it.
 std::vector<uint8_t> newerVersionFile(const uint32_t sequence) {
   ExtrasState state{};
@@ -69,7 +69,8 @@ std::vector<uint8_t> newerVersionFile(const uint32_t sequence) {
   CHECK(pokemon::extras::encodeExtrasFile(state, sequence, bytes));
   std::vector<uint8_t> file(bytes.begin(), bytes.end() - pokemon::extras::EXTRAS_CRC_BYTES);
   file[4] = pokemon::extras::EXTRAS_STORE_VERSION + 1;
-  const uint16_t payload = static_cast<uint16_t>(pokemon::extras::EXTRAS_PAYLOAD_V2_BYTES + 8);
+  const uint16_t payload = static_cast<uint16_t>(
+      pokemon::extras::extrasPayloadBytes(pokemon::extras::EXTRAS_STORE_VERSION) + 8);
   file[5] = static_cast<uint8_t>(payload);
   file[6] = static_cast<uint8_t>(payload >> 8U);
   for (int extra = 0; extra < 8; ++extra) file.push_back(0x5A);

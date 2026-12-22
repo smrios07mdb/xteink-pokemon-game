@@ -91,6 +91,9 @@ bool validateExtrasState(const ExtrasState& state) {
   if (state.dayCareMinuteRemainder > 1) return false;
   if (state.dayCareRecordId == 0 && state.dayCareMinuteRemainder != 0) return false;
 
+  // Rival
+  if (state.rivalPointWon > RIVAL_POINT_COUNT) return false;
+
   // 8. Daily quests
   return questsValid(state);
 }

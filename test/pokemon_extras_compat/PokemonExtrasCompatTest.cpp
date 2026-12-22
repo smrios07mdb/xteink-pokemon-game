@@ -1001,6 +1001,103 @@ void runM5Operations(const bool fixture) {
   (void)fixture;
 }
 
+// Rival (docs/extras/features/12-rival.md): a win pays XP and one item, once
+// per point. Badges, the Hall of Fame and the event queue are never written.
+void runRivalOperations() {
+  using pokemon::ServiceStatus;
+  using pokemon::extras::Feature;
+  namespace extras = pokemon::extras;
+
+  pokemon::PokemonExtrasStore& extrasStore = pokemon::devicePokemonExtrasStore();
+  extrasStore.load();
+  for (uint8_t index = 0; index < extras::FEATURE_COUNT; ++index) {
+    CHECK(extrasStore.setFeatureEnabled(static_cast<Feature>(index), false));
+  }
+
+  pokemon::PokemonStore store;
+  pokemon::PokemonBattleStore battleStore;
+  pokemon::PokemonIvEvStore ivEvStore;
+  pokemon::PokemonHallOfFameStore hallOfFameStore;
+  pokemon::PokemonService service(store, battleStore, ivEvStore, hallOfFameStore, {nullptr, zeroRandom});
+  pokemon::PokemonSnapshot snapshot{};
+  CHECK(service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+  if (snapshot.partyCount == 0) return;
+  const uint32_t fighter = snapshot.party[0].recordId;
+  const auto stateNow = [&] {
+    pokemon::PokemonSnapshot current{};
+    CHECK(service.loadSnapshot(current) == ServiceStatus::Ok);
+    return current.state;
+  };
+  const auto xpNow = [&] {
+    pokemon::PokemonRecord record{};
+    CHECK(service.readRecord(fighter, record) == ServiceStatus::Ok);
+    return record.totalXp;
+  };
+  const auto homeSaysRival = [&] {
+    pokemon::PokemonDashboardSnapshot home{};
+    CHECK(service.loadDashboardSnapshot(home) == ServiceStatus::Ok);
+    return (home.waiting & extras::waitingBit(extras::Waiting::Rival)) != 0;
+  };
+  const auto hallOfFameFiles = [] {
+    std::map<std::string, std::vector<uint8_t>> files;
+    for (const char* name : {"pokemon-hof-a.bin", "pokemon-hof-b.bin"}) files[name] = readStub(devicePath(name));
+    return files;
+  };
+  // In this in-memory copy only. An empty queue, so a level-up is the only
+  // thing that could add to it; XP is kept at 0 where the queue is compared.
+  const auto setProgress = [&](const uint16_t battleProgress) {
+    pokemon::PokemonState state = stateNow();
+    state.battleProgress = battleProgress;
+    CHECK(store.commit(state));
+  };
+
+  // Switch off: no word, no battle to win, nothing written.
+  setProgress(0x001F);  // 5 badges
+  {
+    const std::vector<uint8_t> extrasBefore = extrasFileBytes();
+    const auto mainBefore = snapshotUpstreamFiles();
+    uint8_t reward = 0;
+    CHECK(service.extrasRivalPoint(stateNow()) == 0 && !homeSaysRival());
+    CHECK(service.noteExtrasRivalWin(3, fighter, 50, 30, reward) == ServiceStatus::NotApplicable);
+    CHECK(extrasFileBytes() == extrasBefore);
+    CHECK(snapshotUpstreamFiles() == mainBefore);
+  }
+  CHECK(extrasStore.setFeatureEnabled(Feature::Rival, true));
+
+  // Every point in turn. One item and the XP, once; the rest stays as it is.
+  const uint16_t progressAt[] = {0x0001, 0x0007, 0x001F, 0x00FF, pokemon::POKEMON_GYM_PROGRESS_MASK};
+  for (uint8_t point = 1; point <= extras::RIVAL_POINT_COUNT; ++point) {
+    setProgress(progressAt[point - 1]);
+    CHECK(service.extrasRivalPoint(stateNow()) == point && homeSaysRival());
+    const pokemon::PokemonState before = stateNow();
+    const auto hofBefore = hallOfFameFiles();
+    const uint32_t xpBefore = xpNow();
+    const uint32_t bagBefore = bagTotal(before);
+    // Point 1 pays XP; the others 0, so no level-up prompt can join the queue.
+    const uint32_t xp = point == 1 ? 1 : 0;
+    uint8_t reward = 0;
+    CHECK(service.noteExtrasRivalWin(point, fighter, xp, 30, reward) == ServiceStatus::Ok);
+    const pokemon::PokemonState after = stateNow();
+    CHECK(reward != 0 && bagTotal(after) == bagBefore + 1);
+    CHECK(xpNow() == std::min(xpBefore + xp, pokemon::MAXIMUM_TOTAL_XP));
+    CHECK(after.battleProgress == progressAt[point - 1]);
+    CHECK(hallOfFameFiles() == hofBefore);
+    if (xp == 0) CHECK(after.pendingEvents == before.pendingEvents);
+    CHECK(service.extrasRivalPoint(after) == 0 && !homeSaysRival());
+
+    // A second win at the same point pays nothing and writes nothing.
+    const auto mainPaid = snapshotUpstreamFiles();
+    CHECK(service.noteExtrasRivalWin(point, fighter, 50, 30, reward) == ServiceStatus::NotApplicable);
+    CHECK(reward == 0 && snapshotUpstreamFiles() == mainPaid);
+    checkMainSave();
+  }
+
+  // The points won survive a reload of the extras file.
+  extrasStore.load();
+  CHECK(extrasStore.state().rivalPointWon == extras::RIVAL_POINT_COUNT);
+  std::printf("  rival: 5 points won, 1 item each, badges and Hall of Fame unchanged\n");
+}
+
 // Every switch this build has is off; the unused ones stay set.
 constexpr uint16_t ALL_FEATURES_OFF = static_cast<uint16_t>(0xFFFFU << pokemon::extras::FEATURE_COUNT);
 
@@ -1048,6 +1145,7 @@ void runExtrasOperations(const bool fixture) {
   runM3Operations(fixture);
   runM4Operations(fixture);
   runM5Operations(fixture);
+  runRivalOperations();
 
   // Deleting the extras files changes nothing else.
   const auto withExtras = snapshotUpstreamFiles();

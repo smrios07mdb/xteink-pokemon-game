@@ -59,6 +59,8 @@ const char* pokemonWaitingLabel(const extras::WaitingSet waiting) {
       return tr(STR_POKEMON_WAITING_EVOLUTION);
     case extras::Waiting::NewMove:
       return tr(STR_POKEMON_WAITING_MOVE);
+    case extras::Waiting::Rival:
+      return tr(STR_POKEMON_WAITING_RIVAL);
     case extras::Waiting::Count:
       break;
   }
