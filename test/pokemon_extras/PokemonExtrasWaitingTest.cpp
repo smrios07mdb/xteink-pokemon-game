@@ -40,6 +40,12 @@ PokemonState everyPromptPending() {
   return state;
 }
 
+ExtrasState ticketWaiting() {
+  ExtrasState state{};
+  state.safariTickets = 1;
+  return state;
+}
+
 void nothingWaiting() {
   CHECK(waitingInSave(PokemonState{}) == 0);
   CHECK(waitingInExtras(ExtrasState{}) == 0);
@@ -60,10 +66,11 @@ void nothingWaiting() {
 void wordsComeMostUrgentFirst() {
   WaitingSet set =
       static_cast<WaitingSet>(waitingInSave(everyPromptPending()) | waitingInExtras(eggReadyAndQuestDone()) |
-                              waitingBit(Waiting::Trade) | waitingBit(Waiting::Rival));
+                              waitingBit(Waiting::Trade) | waitingInExtras(ticketWaiting()) |
+                              waitingBit(Waiting::Rival));
   const Waiting expected[] = {Waiting::EggReady,   Waiting::QuestReward, Waiting::Trainer,
                               Waiting::NewPokemon, Waiting::Evolution,   Waiting::NewMove,
-                              Waiting::Trade,      Waiting::Rival};
+                              Waiting::Trade,      Waiting::SafariTicket, Waiting::Rival};
   static_assert(sizeof(expected) / sizeof(expected[0]) == static_cast<size_t>(Waiting::Count));
   // Each word shows only once everything above it is dealt with.
   for (const Waiting waiting : expected) {
@@ -79,6 +86,11 @@ void switchedOffFeaturesSayNothing() {
   CHECK(waitingInExtras(state) == waitingBit(Waiting::QuestReward));
   setFeatureEnabled(state, Feature::DailyQuests, false);
   CHECK(waitingInExtras(state) == 0);
+
+  ExtrasState ticket = ticketWaiting();
+  CHECK(waitingInExtras(ticket) == waitingBit(Waiting::SafariTicket));
+  setFeatureEnabled(ticket, Feature::Safari, false);
+  CHECK(waitingInExtras(ticket) == 0);
 }
 
 }  // namespace

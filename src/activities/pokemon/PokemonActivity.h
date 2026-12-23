@@ -72,6 +72,8 @@ class PokemonActivity final : public Activity {
     RematchConfirm,  // M5: Yes/No before a rematch spends a Battle Pass
     Trade,           // Menu > Trade offer: what the trader wants and gives
     TradeConfirm,    // Yes/No before that Pokemon is given away
+    Safari,          // Menu > Safari Zone: the open visit
+    SafariConfirm,   // Yes/No: use a ticket, or (visit open) leave
 #endif
     ResetFirst,
     ResetFinal,
@@ -126,6 +128,9 @@ class PokemonActivity final : public Activity {
   // audit-round6.md item 2.6.
   void openNickname(uint32_t recordId, bool starter, Screen cancelScreen,
                     bool routeSuccessThroughPendingEvent = true);
+  // After a nickname prompt: back to the visit a Safari catch came from,
+  // otherwise on to the queue or the Menu.
+  void leaveNicknamePrompt();
   void finishStarter(const char* nickname);
   void showMessage(const char* message, Screen returnScreen);
   void buildUi(freeink::ui::FreeInkApp<24, 8>::ScreenType& screen);
@@ -134,6 +139,9 @@ class PokemonActivity final : public Activity {
   void renderFocused();
   void renderRowArt();
   void renderHeaderAndHints();
+  // A wild Pokemon in front of the player: picture, name, level, and a Poke Ball
+  // when the species was caught before (Event and Safari).
+  void renderWildPokemon(int contentTop, uint16_t speciesId, uint8_t level, pokemon::Gender gender, bool shiny);
   // `preserveSideEffects`: true when this (re)builds a BattleCombatant for a
   // Pokemon continuing the SAME already-in-progress battle (a voluntary/
   // forced mid-battle switch, or the opponent's team advancing to its next
@@ -314,6 +322,13 @@ class PokemonActivity final : public Activity {
   void drawRivalButton(const Rect& cell, bool selected);
   void startRivalBattle();
   void finishRivalBattle(bool won, bool playerAlsoFainted);
+  // Safari Zone (docs/extras/features/14-safari-zone.md): a Menu button while a
+  // ticket or an open visit waits; -1 otherwise.
+  int menuSafariIndex() const;
+  // Asks before using a ticket, or before leaving an open visit.
+  void askSafari();
+  void playSafari(pokemon::extras::SafariAction action);
+  void renderSafari(int contentTop);
   // The player's starter species, also from a save too old to have noted it.
   uint16_t playerStarterSpecies();
   // Starts a battle on the road-trainer path against challengeTeam(), with
@@ -400,6 +415,8 @@ class PokemonActivity final : public Activity {
   uint8_t rivalPoint_ = 0;
   // The offer on Screen::Trade, and the only one a Yes agrees to. level 0 = none.
   pokemon::extras::TradeOffer tradeOffer_{};
+  char safariLog_[64]{};         // what the last Safari turn did
+  uint32_t safariCatchId_ = 0;   // the record a Safari catch just added
 #endif
   char message_[192]{};  // long enough for a 32-byte nickname inside a translated (up to ~2 bytes per letter) sentence
   pokemon::BattleCombatant battlePlayer_{};

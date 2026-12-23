@@ -126,6 +126,11 @@ uint16_t applyEggPages(ExtrasState& state, uint32_t pages);
 // ready, the toggle is off, a hatch is already pending, or the id is 0.
 bool beginHatch(ExtrasState& state, uint32_t requestedRecordId);
 
+// Appends `record` exactly as resolveEncounter() appends a catch: first free
+// party slot or else the PC Box, species marked seen and caught. All or
+// nothing; needs an empty mutation. Shared by eggs and Safari catches.
+bool appendAsCatch(PokemonState& mainState, const PokemonRecord& record, RecordMutation& mutation);
+
 // Builds the hatched record exactly as resolveEncounter() builds a catch:
 // level EGG_HATCH_LEVEL (totalXp = xpRequired(5)), Origin::Caught, the egg's
 // shiny flag, `gender` (roll with chooseGenderForSpecies), `nickname` ("" for

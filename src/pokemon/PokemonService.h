@@ -19,6 +19,7 @@
 #include <PokemonExtrasRival.h>
 #include <PokemonExtrasQuests.h>
 #include <PokemonExtrasRules.h>
+#include <PokemonExtrasSafari.h>
 #include <PokemonExtrasTrade.h>
 #include <PokemonExtrasWaiting.h>
 #endif
@@ -442,9 +443,10 @@ class PokemonService {
   // full, then egg pages and the "Read on another device" notice. Never
   // touches the firmware's reading stats (R4). Returns the minutes credited.
   uint16_t creditRemoteReading(const extras::KindleSync& sync);
-  // A book went from not-completed to completed (feature 3). Counts it once
-  // ever; a qualifying book holds a boss, delivered right away when the queue
-  // has room. Extras-only until delivery.
+  // A book went from not-completed to completed (feature 3 and the Safari
+  // Zone). Counts it once ever for each, in one extras commit; a qualifying
+  // book holds a boss, delivered right away when the queue has room, and may
+  // give a Safari ticket. Extras-only until delivery. The result is Book boss's.
   extras::BookFinishResult onExtrasBookFinished(const extras::BookFinish& book);
   // Queues the held boss as an ordinary wild Encounter with its ball reward:
   // extras first (boss taken), then the main save; a failed main commit holds
@@ -504,6 +506,24 @@ class PokemonService {
   ServiceStatus acceptExtrasTrade(const extras::TradeOffer& shown);
   // "No thanks": extras only.
   ServiceStatus declineExtrasTrade();
+
+  // Extras Safari Zone (docs/extras/features/14-safari-zone.md), also in
+  // PokemonServiceExtras.cpp. Every step is saved, so an open visit survives
+  // sleep and restart; drawing it reads devicePokemonExtrasStore().state().
+  //
+  // Whether the menu offers it. Memory only.
+  bool extrasSafariShown() const;
+  // Spends a ticket and opens the visit. BoxFull: no room for a catch, nothing
+  // spent. NotApplicable: switched off, no ticket, or a visit already open.
+  ServiceStatus beginExtrasSafari();
+  // One Ball, Bait or Rock. BoxFull (Ball only): nothing spent. On a catch the
+  // Pokemon joins the Party or Box like any catch and `recordId` is its id.
+  ServiceStatus playExtrasSafari(extras::SafariAction action, extras::SafariTurn& turn, uint32_t& recordId);
+  // Leave: the rest of the visit is gone.
+  ServiceStatus leaveExtrasSafari();
+  // Settles a Safari catch cut off between its commits. Call when the Pokemon
+  // screen opens, before anything else can append a record.
+  void settleExtrasSafariCatch();
 #endif
 
  private:
@@ -610,6 +630,11 @@ class PokemonService {
   // M5: full HP/PP/status for every party member with a battle entry
   // (Battle Tower, between battles). Battle store only, best effort.
   void healExtrasTowerParty();
+  // Room for one more Pokemon, in the Party or the Box: resolveEncounter()'s rule.
+  bool hasRoomForCatch(const PokemonState& state) const;
+  // Battle, moveset and IV entries left under a record id that is used again.
+  void dropStaleEntries(uint32_t recordId);
+  uint8_t leaderLevel(const PokemonState& state) const;
   // One road-trainer item into the bag (its own main commit); 0 = none.
   uint8_t grantExtrasTrainerItem(uint8_t trainerLevel);
 #endif

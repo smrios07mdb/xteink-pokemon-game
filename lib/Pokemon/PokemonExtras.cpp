@@ -64,6 +64,25 @@ bool questsValid(const ExtrasState& state) {
   return true;
 }
 
+bool safariValid(const ExtrasState& state) {
+  if (state.safariBookCount > SAFARI_BOOK_CAPACITY) return false;
+  for (size_t index = 0; index < SAFARI_BOOK_CAPACITY; ++index) {
+    if ((index < state.safariBookCount) != (state.safariBookHashes[index] != 0)) return false;
+  }
+  if (state.safariMisses > SAFARI_MAX_MISSES || state.safariTickets > SAFARI_TICKET_CAP) return false;
+  if (state.safariNumber == 0) {
+    return state.safariBalls == 0 && state.safariSpeciesId == 0 && state.safariLevel == 0 && state.safariGender == 0 &&
+           state.safariShiny == 0 && state.safariMood == 0 && state.safariPendingRecordId == 0;
+  }
+  const uint16_t species = state.safariSpeciesId;
+  const bool legendary = (species >= 144 && species <= 146) || species >= 150;  // birds, Mewtwo, Mew
+  return state.safariNumber <= SAFARI_POKEMON && state.safariBalls <= SAFARI_BALLS &&
+         (state.safariBalls != 0 || state.safariPendingRecordId != 0) && species != 0 && !legendary &&
+         state.safariLevel >= 2 && state.safariLevel <= 100 &&
+         state.safariGender <= static_cast<uint8_t>(Gender::Genderless) && state.safariShiny <= 1 &&
+         state.safariMood <= SAFARI_MOOD_MAX;
+}
+
 }  // namespace
 
 bool validateExtrasState(const ExtrasState& state) {
@@ -114,7 +133,7 @@ bool validateExtrasState(const ExtrasState& state) {
   if (!tradeValid(state)) return false;
 
   // 8. Daily quests
-  return questsValid(state);
+  return questsValid(state) && safariValid(state);
 }
 
 bool isFeatureEnabled(const ExtrasState& state, const Feature feature) {

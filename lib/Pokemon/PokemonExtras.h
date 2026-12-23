@@ -37,8 +37,9 @@ enum class Feature : uint8_t {
   OpenFromBooks = 8,  // the Pokemon button in the reader menus
   Rival = 9,
   Traders = 10,
+  Safari = 11,
 };
-constexpr uint8_t FEATURE_COUNT = 11;
+constexpr uint8_t FEATURE_COUNT = 12;
 constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
 static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
 constexpr uint16_t featureBit(const Feature feature) {
@@ -59,6 +60,13 @@ constexpr uint16_t EGG_MAX_PAGES = 1200;         // feature 1: rarest egg
 constexpr uint8_t EGG_MAX_MISSES = 3;            // feature 1: guaranteed find after 3 misses
 constexpr uint8_t BATTLE_PASS_CAP = 3;           // feature 6
 constexpr uint8_t RIVAL_POINT_COUNT = 5;         // rival battles: 1, 3, 5, 8 badges, after the Champion
+constexpr size_t SAFARI_BOOK_CAPACITY = 128;     // Safari tickets: FIFO, oldest dropped when full
+constexpr uint8_t SAFARI_MAX_MISSES = 3;         // Safari tickets: the next book always gives one
+constexpr uint8_t SAFARI_TICKET_CAP = 9;
+constexpr uint8_t SAFARI_BALLS = 15;             // per visit
+constexpr uint8_t SAFARI_POKEMON = 6;            // per visit
+constexpr uint8_t SAFARI_MOOD_START = 2;         // 0 calmest (bait) .. SAFARI_MOOD_MAX angriest (rock)
+constexpr uint8_t SAFARI_MOOD_MAX = 4;
 constexpr uint16_t PERMILLE = 1000;
 
 // Egg flag bits (eggFlags).
@@ -90,7 +98,7 @@ struct KindleMark {
   bool operator==(const KindleMark&) const = default;
 };
 
-// The whole extras state, about 1 KB. Field groups follow the feature specs
+// The whole extras state, about 1.5 KB. Field groups follow the feature specs
 // in docs/extras/features/. Zero means "nothing yet" everywhere, so a
 // value-initialised state (plus the default toggles) is the empty state.
 struct ExtrasState {
@@ -151,6 +159,22 @@ struct ExtrasState {
   uint16_t tradeOfferedSpeciesId = 0;
   uint8_t tradeOfferedGender = 0;  // Gender
   uint8_t tradePending = 0;        // 1 = the trade was agreed and may be half written
+
+  // Safari Zone (appended in version 5). Its own list of counted books, so that
+  // Book boss's list, and with it every boss, stays the same.
+  uint16_t safariBookCount = 0;
+  std::array<uint32_t, SAFARI_BOOK_CAPACITY> safariBookHashes{};  // oldest first, rest 0
+  uint8_t safariMisses = 0;
+  uint8_t safariTickets = 0;
+  // The open visit; all 0 when none is.
+  uint8_t safariBalls = 0;   // 0 only while a catch with the last ball is pending
+  uint8_t safariNumber = 0;  // which of the SAFARI_POKEMON is in front, from 1
+  uint16_t safariSpeciesId = 0;
+  uint8_t safariLevel = 0;
+  uint8_t safariGender = 0;  // pokemon::Gender
+  uint8_t safariShiny = 0;   // 0 or 1
+  uint8_t safariMood = 0;
+  uint32_t safariPendingRecordId = 0;  // crash safety, see PokemonExtrasSafari.h
 
   bool operator==(const ExtrasState&) const = default;
 };

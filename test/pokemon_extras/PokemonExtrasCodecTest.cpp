@@ -7,6 +7,7 @@
 #include "PokemonExtrasV1Fixture.h"
 #include "PokemonExtrasV2Fixture.h"
 #include "PokemonExtrasV3Fixture.h"
+#include "PokemonExtrasV4Fixture.h"
 
 namespace {
 
@@ -94,7 +95,31 @@ ExtrasState populatedState() {
   s.tradeOfferedSpeciesId = 65;
   s.tradeOfferedGender = 1;
   s.tradePending = 1;
+  s.safariBookCount = SAFARI_BOOK_CAPACITY;
+  for (size_t index = 0; index < SAFARI_BOOK_CAPACITY; ++index) {
+    s.safariBookHashes[index] = 0xD0000000U + static_cast<uint32_t>(index);
+  }
+  s.safariMisses = 2;
+  s.safariTickets = 9;
+  s.safariBalls = 11;
+  s.safariNumber = 4;
+  s.safariSpeciesId = 148;
+  s.safariLevel = 33;
+  s.safariGender = 2;
+  s.safariShiny = 1;
+  s.safariMood = 3;
+  s.safariPendingRecordId = 0x0B0C0D0EU;
   return s;
+}
+
+// What a file older than version 5 leaves at its default.
+void clearVersion5Fields(ExtrasState& s) {
+  s.safariBookCount = 0;
+  s.safariBookHashes = {};
+  s.safariMisses = s.safariTickets = s.safariBalls = s.safariNumber = 0;
+  s.safariSpeciesId = 0;
+  s.safariLevel = s.safariGender = s.safariShiny = s.safariMood = 0;
+  s.safariPendingRecordId = 0;
 }
 
 // populatedState() as a build before version 4 knew it.
@@ -106,6 +131,7 @@ ExtrasState populatedStateBeforeTraders() {
   s.tradeOfferedSpeciesId = 0;
   s.tradeOfferedGender = 0;
   s.tradePending = 0;
+  clearVersion5Fields(s);
   return s;
 }
 
@@ -115,11 +141,13 @@ void layoutConstantsAddUp() {
   CHECK(EXTRAS_PAYLOAD_V2_BYTES == 975);
   CHECK(EXTRAS_PAYLOAD_V3_BYTES == 976);
   CHECK(EXTRAS_PAYLOAD_V4_BYTES == 990);
-  CHECK(EXTRAS_FILE_BYTES == 1005);
+  CHECK(EXTRAS_PAYLOAD_V5_BYTES == 1518);
+  CHECK(EXTRAS_FILE_BYTES == 1533);
   CHECK(extrasPayloadBytes(1) == 974);
   CHECK(extrasPayloadBytes(2) == 975);
   CHECK(extrasPayloadBytes(3) == 976);
-  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 990);
+  CHECK(extrasPayloadBytes(4) == 990);
+  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 1518);
   CHECK(extrasPayloadBytes(0) == 0 && extrasPayloadBytes(EXTRAS_STORE_VERSION + 1) == 0);
   CHECK(EXTRAS_FILE_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
 }
@@ -156,8 +184,8 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(encodeExtrasFile(state, 0x0A0B0C0DU, bytes));
   const uint8_t* b = bytes.data();
   CHECK(std::memcmp(b, "PKEX", 4) == 0);
-  CHECK(b[4] == 4);
-  CHECK(read16(b, 5) == 990);
+  CHECK(b[4] == 5);
+  CHECK(read16(b, 5) == 1518);
   CHECK(read32(b, 7) == 0x0A0B0C0DU);
 
   const size_t p = EXTRAS_HEADER_BYTES;
@@ -200,6 +228,19 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(read16(b, p + 984) == 64);               // tradeAskedSpeciesId
   CHECK(read16(b, p + 986) == 65);               // tradeOfferedSpeciesId
   CHECK(b[p + 988] == 1 && b[p + 989] == 1);     // tradeOfferedGender, tradePending
+  CHECK(read16(b, p + 990) == 128);              // safariBookCount (version 5 from here)
+  CHECK(read32(b, p + 992) == 0xD0000000U);      // safariBookHashes[0]
+  CHECK(read32(b, p + 1500) == 0xD000007FU);     // safariBookHashes[127]
+  CHECK(b[p + 1504] == 2);                       // safariMisses
+  CHECK(b[p + 1505] == 9);                       // safariTickets
+  CHECK(b[p + 1506] == 11);                      // safariBalls
+  CHECK(b[p + 1507] == 4);                       // safariNumber
+  CHECK(read16(b, p + 1508) == 148);             // safariSpeciesId
+  CHECK(b[p + 1510] == 33);                      // safariLevel
+  CHECK(b[p + 1511] == 2);                       // safariGender
+  CHECK(b[p + 1512] == 1);                       // safariShiny
+  CHECK(b[p + 1513] == 3);                       // safariMood
+  CHECK(read32(b, p + 1514) == 0x0B0C0D0EU);     // safariPendingRecordId
 }
 
 // A file the version 1 build wrote: every value and switch comes back, and the
@@ -247,6 +288,18 @@ void aVersion3FileKeepsEveryValueAndSwitch() {
   CHECK(sequence == 7);
 }
 
+// A file the version 4 build wrote: everything comes back, and no tickets.
+void aVersion4FileKeepsEveryValueAndSwitch() {
+  CHECK(EXTRAS_V4_FIXTURE[4] == 4);
+  ExtrasState expected = populatedState();
+  clearVersion5Fields(expected);
+  ExtrasState decoded{};
+  uint32_t sequence = 0;
+  CHECK(decodeExtrasFile(EXTRAS_V4_FIXTURE, sizeof(EXTRAS_V4_FIXTURE), decoded, sequence) == DecodeStatus::Ok);
+  CHECK(decoded == expected);
+  CHECK(sequence == 7);
+}
+
 void everyVersion1SwitchByteIsKept() {
   for (int byte = 0; byte <= 0xFF; ++byte) {
     std::vector<uint8_t> file(EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE));
@@ -272,7 +325,7 @@ void unusedSwitchesAreStoredOn() {
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(state, 1, bytes));
   CHECK(bytes[EXTRAS_HEADER_BYTES] == 0x00);
-  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xF8);  // switches 8 to 10 are off; 11-15 are unused
+  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xF0);  // switches 8 to 11 are off; 12-15 are unused
 }
 
 void encodeRejectsZeroSequenceAndInvalidState() {
@@ -390,7 +443,8 @@ void aKnownVersionWithTheWrongPayloadLengthIsRejected() {
   std::vector<uint8_t> version1(EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE) - EXTRAS_CRC_BYTES);
   std::vector<uint8_t> version2(EXTRAS_V2_FIXTURE, EXTRAS_V2_FIXTURE + sizeof(EXTRAS_V2_FIXTURE) - EXTRAS_CRC_BYTES);
   std::vector<uint8_t> version3(EXTRAS_V3_FIXTURE, EXTRAS_V3_FIXTURE + sizeof(EXTRAS_V3_FIXTURE) - EXTRAS_CRC_BYTES);
-  for (std::vector<uint8_t> file : {current, version1, version2, version3}) {
+  std::vector<uint8_t> version4(EXTRAS_V4_FIXTURE, EXTRAS_V4_FIXTURE + sizeof(EXTRAS_V4_FIXTURE) - EXTRAS_CRC_BYTES);
+  for (std::vector<uint8_t> file : {current, version1, version2, version3, version4}) {
     write16(file.data(), 5, static_cast<uint16_t>(read16(file.data(), 5) + 2));
     file.push_back(0);
     file.push_back(0);
@@ -423,6 +477,7 @@ int main() {
   aVersion1FileKeepsEveryValueAndSwitch();
   aVersion2FileKeepsEveryValueAndSwitch();
   aVersion3FileKeepsEveryValueAndSwitch();
+  aVersion4FileKeepsEveryValueAndSwitch();
   everyVersion1SwitchByteIsKept();
   unusedSwitchesAreStoredOn();
   encodeRejectsZeroSequenceAndInvalidState();

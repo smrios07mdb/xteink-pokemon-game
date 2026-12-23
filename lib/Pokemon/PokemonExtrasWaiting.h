@@ -28,6 +28,7 @@ enum class Waiting : uint8_t {
   Evolution,
   NewMove,
   Trade,  // waits until answered, like the rival
+  SafariTicket,  // keeps, so below everything that wants an answer
   Rival,  // last: he waits until beaten, so he must not hide the others
   Count,  // also "nothing is waiting"
 };
@@ -42,7 +43,7 @@ constexpr WaitingSet waitingBit(const Waiting waiting) {
 
 // Anywhere in the pending queue, not only at its front.
 WaitingSet waitingInSave(const PokemonState& state);
-// A ready egg and an unclaimed quest reward, unless that feature is off.
+// A ready egg, an unclaimed quest reward and a Safari ticket, unless that feature is off.
 WaitingSet waitingInExtras(const ExtrasState& state);
 // Waiting::Count when the set is empty.
 Waiting mostUrgentWaiting(WaitingSet set);

@@ -35,6 +35,7 @@
 #include "PokemonExtrasPostGame.h"
 #include "PokemonExtrasQuests.h"
 #include "PokemonExtrasRules.h"
+#include "PokemonExtrasSafari.h"
 #include "PokemonExtrasTrade.h"
 #include "PokemonStoreCodec.h"
 #include "pokemon/PokemonBattleStore.h"
@@ -1369,6 +1370,222 @@ void runTradeOperations() {
   checkMainSave();
 }
 
+uint32_t safariRoll = 0;  // 0 hits every chance, 999 none
+uint32_t safariRandom(void*, const uint32_t upperExclusive) {
+  return safariRoll < upperExclusive ? safariRoll : upperExclusive - 1U;
+}
+
+// Safari Zone (docs/extras/features/14-safari-zone.md): tickets with Book boss
+// off, a visit across a restart, a catch that is an ordinary catch, a crash on
+// either side of it, the last ball, and a full Box that spends nothing.
+void runSafariOperations() {
+  using pokemon::ServiceStatus;
+  using pokemon::extras::BookFinishResult;
+  using pokemon::extras::Feature;
+  using pokemon::extras::SafariAction;
+  using pokemon::extras::SafariOutcome;
+  namespace extras = pokemon::extras;
+  constexpr uint32_t HOUR = 60U * 60U;
+
+  pokemon::PokemonExtrasStore& extrasStore = pokemon::devicePokemonExtrasStore();
+  extrasStore.load();
+  for (uint8_t index = 0; index < extras::FEATURE_COUNT; ++index) {
+    CHECK(extrasStore.setFeatureEnabled(static_cast<Feature>(index), false));
+  }
+
+  pokemon::PokemonStore store;
+  pokemon::PokemonBattleStore battleStore;
+  pokemon::PokemonIvEvStore ivEvStore;
+  pokemon::PokemonHallOfFameStore hallOfFameStore;
+  pokemon::PokemonService service(store, battleStore, ivEvStore, hallOfFameStore, {nullptr, safariRandom});
+  pokemon::PokemonSnapshot snapshot{};
+  CHECK(service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+  if (snapshot.partyCount == 0 ||
+      pokemon::catchBlockedByFullBox(snapshot.partyCount, snapshot.ownedCount)) {
+    return;
+  }
+  const auto now = [&] {
+    pokemon::PokemonSnapshot current{};
+    CHECK(service.loadSnapshot(current) == ServiceStatus::Ok);
+    return current;
+  };
+  const auto homeSaysTicket = [&] {
+    pokemon::PokemonDashboardSnapshot home{};
+    CHECK(service.loadDashboardSnapshot(home) == ServiceStatus::Ok);
+    return (home.waiting & extras::waitingBit(extras::Waiting::SafariTicket)) != 0;
+  };
+  extras::SafariTurn turn{};
+  uint32_t recordId = 0;
+
+  // Tickets, with Book boss off. The main save is not written.
+  const auto mainBefore = snapshotUpstreamFiles();
+  safariRoll = 0;
+  CHECK(service.onExtrasBookFinished({0x5AFA0001U, HOUR}) == BookFinishResult::Ignored);
+  CHECK(extrasStore.state().safariTickets == 0 && !homeSaysTicket());  // switched off
+  CHECK(extrasStore.setFeatureEnabled(Feature::Safari, true));
+  CHECK(!service.extrasSafariShown() && service.beginExtrasSafari() == ServiceStatus::NotApplicable);
+  const uint16_t ribbons = extrasStore.state().ribbonCount;
+  CHECK(service.onExtrasBookFinished({0x5AFA0001U, HOUR}) == BookFinishResult::Ignored);
+  CHECK(extrasStore.state().safariTickets == 1 && homeSaysTicket() && service.extrasSafariShown());
+  CHECK(extrasStore.state().ribbonCount == ribbons && !extras::hasHeldBoss(extrasStore.state()));
+  const std::vector<uint8_t> once = extrasFileBytes();
+  CHECK(service.onExtrasBookFinished({0x5AFA0001U, HOUR}) == BookFinishResult::Ignored);
+  CHECK(extrasFileBytes() == once);  // the same book again: nothing, not even a write
+  service.onExtrasBookFinished({0x5AFA0002U, HOUR - 1});
+  CHECK(extrasStore.state().safariTickets == 1);  // under an hour
+  service.onExtrasBookFinished({0x5AFA0003U, HOUR});
+  service.onExtrasBookFinished({0x5AFA0004U, HOUR});
+  CHECK(extrasStore.state().safariTickets == 3);
+  CHECK(snapshotUpstreamFiles() == mainBefore);
+
+  // A visit, left open across a restart.
+  CHECK(service.beginExtrasSafari() == ServiceStatus::Ok);
+  CHECK(extrasStore.state().safariTickets == 2 && extrasStore.state().safariBalls == 15);
+  safariRoll = 999;
+  CHECK(service.playExtrasSafari(SafariAction::Ball, turn, recordId) == ServiceStatus::Ok);
+  CHECK(service.playExtrasSafari(SafariAction::Bait, turn, recordId) == ServiceStatus::Ok);
+  CHECK(turn.outcome == SafariOutcome::Stayed && recordId == 0);
+  const extras::ExtrasState midVisit = extrasStore.state();
+  CHECK(midVisit.safariBalls == 14 && midVisit.safariMood == extras::SAFARI_MOOD_START - 1);
+  extrasStore.load();  // the restart
+  CHECK(extrasStore.state() == midVisit && service.extrasSafariShown());
+  CHECK(snapshotUpstreamFiles() == mainBefore);
+
+  // The catch: one ordinary record, in the Party or the Box.
+  safariRoll = 0;
+  const pokemon::PokemonSnapshot before = now();
+  CHECK(service.playExtrasSafari(SafariAction::Ball, turn, recordId) == ServiceStatus::Ok);
+  CHECK(turn.outcome == SafariOutcome::Caught && !turn.visitOver && recordId != 0);
+  const pokemon::PokemonSnapshot after = now();
+  CHECK(after.ownedCount == before.ownedCount + 1);
+  CHECK(after.partyCount == std::min<int>(before.partyCount + 1, pokemon::PARTY_SIZE));
+  pokemon::PokemonRecord caught{};
+  CHECK(service.readRecord(recordId, caught) == ServiceStatus::Ok && pokemon::validateRecord(caught));
+  CHECK(caught.speciesId == midVisit.safariSpeciesId && caught.caughtLevel == midVisit.safariLevel);
+  CHECK(caught.origin == pokemon::Origin::Caught);
+  CHECK(pokemon::isSpeciesMarked(after.state.caughtSpecies, caught.speciesId));
+  CHECK(after.state.pendingEvents == before.state.pendingEvents && after.state.bagCounts == before.state.bagCounts);
+  CHECK(extrasStore.state().safariNumber == 2 && extrasStore.state().safariBalls == 13);
+  checkMainSave();
+
+  // Cut off after the main save: the visit moves on and there is no second one.
+  extras::ExtrasState cut = midVisit;
+  CHECK(extras::beginSafariCatch(cut, recordId));
+  CHECK(extrasStore.commit(cut));
+  extrasStore.load();
+  service.settleExtrasSafariCatch();
+  CHECK(extrasStore.state().safariNumber == 2 && extrasStore.state().safariPendingRecordId == 0);
+  CHECK(now().ownedCount == after.ownedCount);
+  // Cut off before it: the ball is back and the Pokemon is still there.
+  cut = midVisit;
+  CHECK(extras::beginSafariCatch(cut, store.nextRecordId()));
+  CHECK(extrasStore.commit(cut));
+  extrasStore.load();
+  service.settleExtrasSafariCatch();
+  CHECK(extrasStore.state().safariNumber == 1 && extrasStore.state().safariBalls == midVisit.safariBalls + 1);
+  CHECK(now().ownedCount == after.ownedCount);
+
+  // The last ball misses: the visit is over, the other tickets stay.
+  cut = midVisit;
+  cut.safariBalls = 1;
+  CHECK(extrasStore.commit(cut));
+  safariRoll = 999;
+  CHECK(service.playExtrasSafari(SafariAction::Ball, turn, recordId) == ServiceStatus::Ok);
+  CHECK(turn.visitOver && !extras::safariVisitOpen(extrasStore.state()));
+  CHECK(service.playExtrasSafari(SafariAction::Ball, turn, recordId) == ServiceStatus::NotApplicable);
+  CHECK(extrasStore.state().safariTickets == 2);
+
+  // A catch with the power cut after every single byte: always the Pokemon and
+  // the next one, or neither and the ball back. Never both, never one lost.
+  {
+    const auto finalFiles = snapshotAllFiles();
+    CHECK(extrasStore.commit(midVisit));
+    const auto visitFiles = snapshotAllFiles();
+    const uint32_t ownedBefore = now().ownedCount;
+    safariRoll = 0;
+    size_t cuts = 0;
+    size_t caughtCount = 0;
+    bool finished = false;
+    for (size_t cut = 0; !finished && failures == 0; ++cut, ++cuts) {
+      restoreAllFiles(visitFiles);
+      extrasStore.load();
+      ServiceStatus status{};
+      {
+        pokemon::PokemonStore cutStore;
+        pokemon::PokemonBattleStore cutBattle;
+        pokemon::PokemonIvEvStore cutIvEv;
+        pokemon::PokemonHallOfFameStore cutHall;
+        pokemon::PokemonService cutService(cutStore, cutBattle, cutIvEv, cutHall, {nullptr, safariRandom});
+        CHECK(cutService.loadSnapshot(snapshot) == ServiceStatus::Ok);
+        Storage.setWriteLimit(cut);
+        status = cutService.playExtrasSafari(SafariAction::Ball, turn, recordId);
+        finished = Storage.writableBytes(1) == 1;
+      }
+      Storage.clearWriteLimit();
+      extrasStore.load();
+      pokemon::PokemonStore openStore;
+      pokemon::PokemonBattleStore openBattle;
+      pokemon::PokemonIvEvStore openIvEv;
+      pokemon::PokemonHallOfFameStore openHall;
+      pokemon::PokemonService openService(openStore, openBattle, openIvEv, openHall, {nullptr, safariRandom});
+      CHECK(openService.loadSnapshot(snapshot) == ServiceStatus::Ok);
+      openService.settleExtrasSafariCatch();
+      const extras::ExtrasState& settled = extrasStore.state();
+      const bool joined = snapshot.ownedCount == ownedBefore + 1;
+      CHECK(joined || snapshot.ownedCount == ownedBefore);
+      CHECK(settled.safariPendingRecordId == 0);
+      CHECK(settled.safariNumber == (joined ? 2 : 1));
+      CHECK(settled.safariBalls == midVisit.safariBalls - (joined ? 1 : 0));
+      if (status == ServiceStatus::Ok) CHECK(joined);
+      if (joined) ++caughtCount;
+      if (failures != 0) std::fprintf(stderr, "  (cut after %lu bytes)\n", static_cast<unsigned long>(cut));
+    }
+    CHECK(caughtCount > 0 && caughtCount < cuts);
+    checkMainSave();
+    std::printf("  safari: %lu power cuts, %lu with the catch, %lu without, none doubled or lost\n",
+                static_cast<unsigned long>(cuts), static_cast<unsigned long>(caughtCount),
+                static_cast<unsigned long>(cuts - caughtCount));
+    restoreAllFiles(finalFiles);
+    extrasStore.load();
+    CHECK(service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+  }
+
+  // Party and Box full, in a copy put back afterwards: no ticket, no ball.
+  const auto saved = snapshotUpstreamFiles();
+  {
+    CHECK(service.beginExtrasSafari() == ServiceStatus::Ok);
+    pokemon::PokemonState state = now().state;
+    while (!pokemon::catchBlockedByFullBox(
+        static_cast<size_t>(std::count_if(state.partyRecordIds.begin(), state.partyRecordIds.end(),
+                                          [](const uint32_t id) { return id != 0; })),
+        store.recordCount())) {
+      pokemon::RecordMutation mutation{};
+      pokemon::PokemonRecord filler = caught;
+      filler.recordId = store.nextRecordId();
+      if (!extras::appendAsCatch(state, filler, mutation) || !store.commit(state, mutation)) {
+        CHECK(false);
+        break;
+      }
+    }
+    const auto mainFull = snapshotUpstreamFiles();
+    std::vector<uint8_t> extrasFull = extrasFileBytes();
+    safariRoll = 0;
+    CHECK(service.playExtrasSafari(SafariAction::Ball, turn, recordId) == ServiceStatus::BoxFull);
+    CHECK(recordId == 0 && extrasFileBytes() == extrasFull);  // the ball is still there
+    CHECK(service.leaveExtrasSafari() == ServiceStatus::Ok);
+    CHECK(extrasStore.state().safariTickets == 1);
+    extrasFull = extrasFileBytes();
+    CHECK(service.beginExtrasSafari() == ServiceStatus::BoxFull);
+    CHECK(extrasFileBytes() == extrasFull);  // and so is the ticket
+    CHECK(snapshotUpstreamFiles() == mainFull);
+    checkMainSave();
+  }
+  for (const auto& [path, bytes] : saved) writeStub(path, bytes);
+  checkMainSave();
+  std::printf("  safari: caught species %u at level %u, restart, crashes, last ball and full Box all kept the save\n",
+              static_cast<unsigned>(caught.speciesId), static_cast<unsigned>(caught.caughtLevel));
+}
+
 // Every switch this build has is off; the unused ones stay set.
 constexpr uint16_t ALL_FEATURES_OFF = static_cast<uint16_t>(0xFFFFU << pokemon::extras::FEATURE_COUNT);
 
@@ -1418,6 +1635,7 @@ void runExtrasOperations(const bool fixture) {
   runM5Operations(fixture);
   runRivalOperations();
   runTradeOperations();
+  runSafariOperations();
 
   // Deleting the extras files changes nothing else.
   const auto withExtras = snapshotUpstreamFiles();

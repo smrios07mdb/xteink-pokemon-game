@@ -2,12 +2,12 @@
 
 // Extras M2, M3 and M4 (docs/extras/M2-HOOKS.md, M3-HOOKS.md, M4-HOOKS.md):
 // the PokemonService members that tie the pure rules in
-// lib/Pokemon/PokemonExtras{Rules,Eggs,Quests,Kindle,Boss} to the two stores. Kept out of
+// lib/Pokemon/PokemonExtras{Rules,Eggs,Quests,Kindle,Boss,Safari} to the two stores. Kept out of
 // PokemonService.cpp so upstream merges touch as little as possible there.
 //
 // Hard limits (docs/extras/SAVE-SAFETY.md):
 //   R3  the main save changes only through awardFixedXp(), an ordinary
-//       wild Encounter (streak milestone, book boss), a hatch appended like a
+//       wild Encounter (streak milestone, book boss), a hatch or a Safari catch appended like a
 //       catch, quest items and the boss's balls put in the bag the way
 //       upstream's own drops are, and synced reading through creditMinutes().
 //       One approved exception: a trade the player confirmed twice replaces
@@ -18,7 +18,7 @@
 //   R6  main save first, then extras. The exceptions record their intent in
 //       extras first, so a crash loses and never duplicates: the milestone
 //       encounter, the egg hatch, quest rewards, the Kindle mark, the book
-//       boss and a trade (see each below).
+//       boss, a trade and the Safari catch (see each below).
 
 #include <Logging.h>
 
@@ -327,6 +327,21 @@ ServiceStatus PokemonService::claimQuestRewards(extras::QuestRewards& granted) {
   return ServiceStatus::Ok;
 }
 
+bool PokemonService::hasRoomForCatch(const PokemonState& state) const {
+  uint8_t partyCount = 0;
+  for (const uint32_t partyRecordId : state.partyRecordIds) {
+    if (partyRecordId != 0) ++partyCount;
+  }
+  return store_.recordCount() < 1024U && !catchBlockedByFullBox(partyCount, store_.recordCount());
+}
+
+void PokemonService::dropStaleEntries(const uint32_t recordId) {
+  if (battleStore_.findEntry(recordId) != nullptr) battleStore_.removeEntry(recordId);
+  if (movesetStore_.findEntry(recordId) != nullptr) movesetStore_.removeEntry(recordId);
+  if (ivEvStore_.findEntry(recordId) != nullptr) ivEvStore_.removeEntry(recordId);
+  clearPendingIvEvRoll(recordId);
+}
+
 ServiceStatus PokemonService::hatchReadyEgg(uint32_t& recordId, uint16_t& speciesId) {
   recordId = 0;
   speciesId = 0;
@@ -340,13 +355,7 @@ ServiceStatus PokemonService::hatchReadyEgg(uint32_t& recordId, uint16_t& specie
     return ServiceStatus::NotApplicable;
   }
   // Same room rule as a catch: the egg waits at 0 pages while both are full.
-  uint8_t partyCount = 0;
-  for (const uint32_t partyRecordId : state.partyRecordIds) {
-    if (partyRecordId != 0) ++partyCount;
-  }
-  if (store_.recordCount() >= 1024U || catchBlockedByFullBox(partyCount, store_.recordCount())) {
-    return ServiceStatus::BoxFull;
-  }
+  if (!hasRoomForCatch(state)) return ServiceStatus::BoxFull;
 
   const StatePtr copy = copyExtrasState(extrasStore);
   if (!copy) return ServiceStatus::StorageError;
@@ -372,11 +381,7 @@ ServiceStatus PokemonService::hatchReadyEgg(uint32_t& recordId, uint16_t& specie
     if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to clear the egg hatch intent");
     return ServiceStatus::StorageError;
   }
-  // Stale side-store entries under a reused id, as resolveEncounter() drops them.
-  if (battleStore_.findEntry(newId) != nullptr) battleStore_.removeEntry(newId);
-  if (movesetStore_.findEntry(newId) != nullptr) movesetStore_.removeEntry(newId);
-  if (ivEvStore_.findEntry(newId) != nullptr) ivEvStore_.removeEntry(newId);
-  clearPendingIvEvRoll(newId);
+  dropStaleEntries(newId);
   // Egg IVs before anything calls ensureIvEv() for this id, so the floor sticks.
   IvEvEntry ivEv{};
   ivEv.recordId = newId;
@@ -522,7 +527,9 @@ uint16_t PokemonService::creditRemoteReading(const extras::KindleSync& sync) {
 
 extras::BookFinishResult PokemonService::onExtrasBookFinished(const extras::BookFinish& book) {
   PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
-  if (book.bookHash == 0 || extrasStore.readOnly() || !extrasStore.isFeatureEnabled(extras::Feature::BookBoss)) {
+  if (book.bookHash == 0 || extrasStore.readOnly() ||
+      (!extrasStore.isFeatureEnabled(extras::Feature::BookBoss) &&
+       !extrasStore.isFeatureEnabled(extras::Feature::Safari))) {
     return extras::BookFinishResult::Ignored;
   }
   PokemonState mainState{};
@@ -532,8 +539,11 @@ extras::BookFinishResult PokemonService::onExtrasBookFinished(const extras::Book
   settleExtrasPendingHatch();
   const StatePtr copy = copyExtrasState(extrasStore);
   if (!copy) return extras::BookFinishResult::Ignored;
+  // The Safari Zone first: it asks whether Book boss counted this book before.
+  // It draws from random_, so Book boss's own draws stay the same.
+  extras::onSafariBookFinished(*copy, book, random_);
   const extras::BookFinishResult result = extras::onBookFinished(*copy, mainState, book);
-  if (result == extras::BookFinishResult::Ignored || result == extras::BookFinishResult::AlreadyCounted) return result;
+  if (*copy == extrasStore.state()) return result;
   if (!extrasStore.commit(*copy)) {
     LOG_ERR("PokemonService", "Failed to save a finished book");
     return extras::BookFinishResult::Ignored;
@@ -851,6 +861,116 @@ bool PokemonService::resetTradedSideData(const uint32_t recordId) {
   if (ivEvStore_.findEntry(recordId) != nullptr) return false;
   cachePendingIvEvRoll(fresh);  // nothing old there: ensureIvEv() retries with these
   return true;
+}
+
+// --- Safari Zone ----------------------------------------------------------
+
+bool PokemonService::extrasSafariShown() const {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  return !extrasStore.readOnly() && extras::safariShown(extrasStore.state());
+}
+
+uint8_t PokemonService::leaderLevel(const PokemonState& state) const {
+  PokemonRecord leader{};
+  return state.partyRecordIds[0] != 0 && store_.readRecord(state.partyRecordIds[0], leader)
+             ? levelForXp(leader.totalXp)
+             : 0;
+}
+
+void PokemonService::settleExtrasSafariCatch() {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  const uint32_t pendingId = extrasStore.state().safariPendingRecordId;
+  if (pendingId == 0 || extrasStore.readOnly()) return;
+  PokemonState state{};
+  PokemonRecord record{};
+  if (loadReadyState(state) != ServiceStatus::Ok) return;
+  const RecordLookup lookup = lookupRecord(store_, pendingId, record);
+  if (lookup == RecordLookup::ReadFailed) return;  // unsure: try again next time, never guess
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return;
+  extras::resolvePendingSafari(*copy, lookup == RecordLookup::Found ? &record : nullptr, state, leaderLevel(state),
+                               random_);
+  if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to settle a pending Safari catch");
+}
+
+ServiceStatus PokemonService::beginExtrasSafari() {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.readOnly()) return ServiceStatus::NotApplicable;
+  PokemonState state{};
+  const ServiceStatus stateStatus = loadReadyState(state);
+  if (stateStatus != ServiceStatus::Ok) return stateStatus;
+  if (!hasRoomForCatch(state)) return ServiceStatus::BoxFull;
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return ServiceStatus::StorageError;
+  if (!extras::startSafariVisit(*copy, state, leaderLevel(state), random_)) return ServiceStatus::NotApplicable;
+  if (!extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to start a Safari visit");
+    return ServiceStatus::StorageError;
+  }
+  return ServiceStatus::Ok;
+}
+
+ServiceStatus PokemonService::playExtrasSafari(const extras::SafariAction action, extras::SafariTurn& turn,
+                                               uint32_t& recordId) {
+  turn = {};
+  recordId = 0;
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.readOnly()) return ServiceStatus::NotApplicable;
+  settleExtrasPendingHatch();
+  settleExtrasSafariCatch();
+  PokemonState state{};
+  const ServiceStatus stateStatus = loadReadyState(state);
+  if (stateStatus != ServiceStatus::Ok) return stateStatus;
+  if (action == extras::SafariAction::Ball && !hasRoomForCatch(state)) return ServiceStatus::BoxFull;
+  const uint8_t level = leaderLevel(state);
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return ServiceStatus::StorageError;
+  if (!extras::playSafariTurn(*copy, action, state, level, random_, turn)) return ServiceStatus::NotApplicable;
+  const bool caught = turn.outcome == extras::SafariOutcome::Caught;
+
+  // 1. The turn, in extras; for a catch, with the id its record will get.
+  const uint32_t newId = caught ? store_.nextRecordId() : 0;
+  if ((caught && !extras::beginSafariCatch(*copy, newId)) || !extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to save a Safari turn");
+    return ServiceStatus::StorageError;
+  }
+  if (!caught) return ServiceStatus::Ok;
+
+  // 2. The record, appended to the main save exactly like a catch (R3).
+  const bool newToPokedex = !isSpeciesMarked(state.caughtSpecies, copy->safariSpeciesId);
+  const bool shiny = copy->safariShiny != 0;
+  RecordMutation mutation{};
+  if (!extras::buildSafariRecord(*copy, state, mutation) || !store_.commit(state, mutation)) {
+    LOG_ERR("PokemonService", "Failed to append a Safari catch");
+    // A write reported as failed can still be on the card, so the save is
+    // opened again and says whether it holds the catch. If it cannot be opened,
+    // the catch stays pending and is settled the next time.
+    if (store_.begin() == StoreBeginResult::Ready) settleExtrasSafariCatch();
+    return ServiceStatus::StorageError;
+  }
+  dropStaleEntries(newId);
+  ensureIvEv(newId, shiny);
+
+  // 3. Done, in extras: the next Pokemon, or the end. A failure here is settled
+  // on the next Safari use.
+  turn.visitOver = extras::finishSafariCatch(*copy, state, level, random_);
+  extras::recordQuestCatch(*copy, newToPokedex);
+  if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to finish a Safari catch");
+  recordId = newId;
+  return ServiceStatus::Ok;
+}
+
+ServiceStatus PokemonService::leaveExtrasSafari() {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.readOnly() || !extras::safariVisitOpen(extrasStore.state())) return ServiceStatus::NotApplicable;
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return ServiceStatus::StorageError;
+  extras::endSafariVisit(*copy);
+  if (!extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to leave the Safari Zone");
+    return ServiceStatus::StorageError;
+  }
+  return ServiceStatus::Ok;
 }
 
 void PokemonService::healExtrasTowerParty() {
