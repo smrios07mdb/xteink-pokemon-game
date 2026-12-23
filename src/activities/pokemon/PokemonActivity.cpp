@@ -79,10 +79,6 @@ const char* settingsActionLabel(const int index) {
 }
 
 #if defined(CROSSINK_POKEMON_EXTRAS)
-const char* recordName(const pokemon::PokemonRecord& record) {
-  return record.nickname[0] == '\0' ? speciesName(record.speciesId) : record.nickname.data();
-}
-
 // Extras (docs/extras/PLAN.md): the last Screen::Settings row opens
 // Screen::Extras, one toggle row per extras::Feature, saved in the extras file.
 constexpr int SETTINGS_EXTRAS_ROW = SETTINGS_TOGGLE_COUNT + 3;
@@ -161,6 +157,12 @@ const char* speciesName(const uint16_t id) {
   const pokemon::SpeciesData* species = pokemon::speciesData(id);
   return species == nullptr ? "???" : species->name;
 }
+
+#if defined(CROSSINK_POKEMON_EXTRAS)
+const char* recordName(const pokemon::PokemonRecord& record) {
+  return record.nickname[0] == '\0' ? speciesName(record.speciesId) : record.nickname.data();
+}
+#endif
 
 const char* genderText(const pokemon::Gender gender) {
   if (gender == pokemon::Gender::Male) return tr(STR_POKEMON_MALE);
