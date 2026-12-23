@@ -38,6 +38,12 @@ using ExtrasQuestClockSource = extras::QuestClock (*)();
 void setExtrasQuestClockSource(ExtrasQuestClockSource source);
 extras::QuestClock readExtrasQuestClock();
 
+// Awards (docs/extras/features/15-awards.md): how many books the firmware's
+// reading stats hold as finished. Read only (R4). Host default: 0.
+using ExtrasBooksReadSource = uint32_t (*)();
+void setExtrasBooksReadSource(ExtrasBooksReadSource source);
+uint32_t readExtrasBooksRead();
+
 // Extras M4 (docs/extras/M4-HOOKS.md). Book boss and Kindle credit key on the
 // same id for the same book, from every hook: stableIdHash() of the book's
 // file path, the same string the firmware derives the book's cache folder
@@ -65,7 +71,8 @@ void extrasOnRemoteProgressApplied(const std::string& bookPath, const std::strin
                                    float remoteFraction, uint32_t bookPages);
 
 // A book went from not-completed to completed, after the firmware saved that
-// (feature 3). Not for a completed flag that arrived from another device.
+// (feature 3, and the book awards). Not for a completed flag that arrived from
+// another device.
 void extrasOnBookCompleted(const std::string& bookPath, const std::string& cachePath);
 
 // The whole EPUB's page count on this reader, projected from one spine item

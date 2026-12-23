@@ -351,9 +351,35 @@ void whatAVisitGives() {
   CHECK(caught > visits && caught < 3 * visits);
 }
 
+// The shiny roll of a visit uses the awards' odds (15-awards.md).
+void theAwardsRaiseASafariPokemonsOdds() {
+  struct Draws {
+    std::vector<uint32_t> asked;
+    static uint32_t below(void* context, const uint32_t upperExclusive) {
+      static_cast<Draws*>(context)->asked.push_back(upperExclusive);
+      return upperExclusive - 1U;
+    }
+  };
+  const auto asks = [](const uint16_t caught, const bool awardsOn, const uint32_t denominator) {
+    PokemonState mainState{};
+    for (uint16_t species = 1; species <= caught; ++species) markSpecies(mainState.caughtSpecies, species);
+    ExtrasState state = withTickets(1);
+    setFeatureEnabled(state, Feature::Awards, awardsOn);
+    Draws draws;
+    CHECK(startSafariVisit(state, mainState, 25, RandomSource{&draws, Draws::below}));
+    return !draws.asked.empty() && draws.asked.back() == denominator;  // the shiny roll is the last
+  };
+  CHECK(asks(0, true, 64));
+  CHECK(asks(50, true, 48));
+  CHECK(asks(100, true, 40));
+  CHECK(asks(151, true, 32));
+  CHECK(asks(151, false, 64));
+}
+
 }  // namespace
 
 int main() {
+  theAwardsRaiseASafariPokemonsOdds();
   tenThousandBooks();
   theFourthBookAfterThreeMissesAlwaysGivesOne();
   theSameBookCountsOnce();

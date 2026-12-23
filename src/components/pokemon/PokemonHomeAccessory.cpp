@@ -59,6 +59,9 @@ const char* pokemonWaitingLabel(const extras::WaitingSet waiting) {
       return tr(STR_POKEMON_WAITING_EVOLUTION);
     case extras::Waiting::NewMove:
       return tr(STR_POKEMON_WAITING_MOVE);
+    case extras::Waiting::Award:
+    case extras::Waiting::AwardNoRoom:
+      return tr(STR_POKEMON_WAITING_AWARD);
     case extras::Waiting::Trade:
       return tr(STR_POKEMON_WAITING_TRADE);
     case extras::Waiting::SafariTicket:

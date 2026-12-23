@@ -54,7 +54,7 @@ void togglesFlipOneBitOnly() {
   setFeatureEnabled(state, Feature::DayCare, true);  // idempotent
   CHECK(state.featureMask == 0xFFFF);
   for (uint8_t bit = 0; bit < FEATURE_COUNT; ++bit) setFeatureEnabled(state, static_cast<Feature>(bit), false);
-  CHECK(state.featureMask == 0xF000);  // unused switches stay On
+  CHECK(state.featureMask == 0xE000);  // unused switches stay On
   CHECK(validateExtrasState(state));   // all-off is a valid state
 }
 

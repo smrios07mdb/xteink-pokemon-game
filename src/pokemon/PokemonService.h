@@ -12,6 +12,7 @@
 #include "PokemonMovesetStore.h"
 #include "PokemonStore.h"
 #if defined(CROSSINK_POKEMON_EXTRAS)
+#include <PokemonExtrasAwards.h>
 #include <PokemonExtrasBoss.h>
 #include <PokemonExtrasEggs.h>
 #include <PokemonExtrasKindle.h>
@@ -490,6 +491,18 @@ class PokemonService {
   // NotApplicable: he does not wait at `point`. `rewardItemId` 0 = none.
   ServiceStatus noteExtrasRivalWin(uint8_t point, uint32_t recordId, uint32_t xp, uint8_t rewardLevel,
                                    uint8_t& rewardItemId);
+
+  // Extras awards (docs/extras/features/15-awards.md), also in
+  // PokemonServiceExtras.cpp. A book was marked finished: records any book
+  // award, so Home can say so. Extras only.
+  void noteExtrasBookAwards();
+  // The Pokemon screen opened (or the Awards screen): records every award met
+  // and hands over the rewards, extras first, then the bag. True when there is
+  // something to tell; delivery.listed names it. The items are not added to the
+  // "items received" list: the awards message names them.
+  bool takeExtrasAwards(extras::AwardDelivery& delivery);
+  // What the Trainer Card and the Awards screen show; memory only.
+  uint16_t extrasEarnedAwards(const PokemonState& mainState, uint32_t booksRead) const;
 
   // Extras traders (docs/extras/features/13-traders.md), also in
   // PokemonServiceExtras.cpp. The one extra that may replace a Pokemon

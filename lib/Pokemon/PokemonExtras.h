@@ -38,8 +38,9 @@ enum class Feature : uint8_t {
   Rival = 9,
   Traders = 10,
   Safari = 11,
+  Awards = 12,
 };
-constexpr uint8_t FEATURE_COUNT = 12;
+constexpr uint8_t FEATURE_COUNT = 13;
 constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
 static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
 constexpr uint16_t featureBit(const Feature feature) {
@@ -68,6 +69,8 @@ constexpr uint8_t SAFARI_POKEMON = 6;            // per visit
 constexpr uint8_t SAFARI_MOOD_START = 2;         // 0 calmest (bait) .. SAFARI_MOOD_MAX angriest (rock)
 constexpr uint8_t SAFARI_MOOD_MAX = 4;
 constexpr uint16_t PERMILLE = 1000;
+constexpr uint8_t AWARD_COUNT = 12;  // Trainer Card awards (PokemonExtrasAwards.h)
+constexpr uint16_t AWARD_MASK = static_cast<uint16_t>((1U << AWARD_COUNT) - 1U);
 
 // Egg flag bits (eggFlags).
 constexpr uint8_t EGG_FLAG_SHINY = 0x01U;
@@ -175,6 +178,12 @@ struct ExtrasState {
   uint8_t safariShiny = 0;   // 0 or 1
   uint8_t safariMood = 0;
   uint32_t safariPendingRecordId = 0;  // crash safety, see PokemonExtrasSafari.h
+
+  // Awards (appended in version 6), one bit per extras::Award. Told: a message
+  // has named it. Given: its reward was handed over. Given <= told <= earned.
+  uint16_t awardsEarned = 0;
+  uint16_t awardsTold = 0;
+  uint16_t awardsGiven = 0;
 
   bool operator==(const ExtrasState&) const = default;
 };

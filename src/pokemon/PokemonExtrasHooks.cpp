@@ -22,6 +22,15 @@ namespace {
 
 ExtrasStreakInputSource streakInputSource = nullptr;
 ExtrasQuestClockSource questClockSource = nullptr;
+ExtrasBooksReadSource booksReadSource = nullptr;
+
+uint32_t defaultBooksRead() {
+#if !defined(POKEMON_SERVICE_HOST_TEST)
+  return GlobalReadingStats::load().completedBooks;
+#else
+  return 0;
+#endif
+}
 
 extras::QuestClock defaultQuestClock() {
   extras::QuestClock clock{};
@@ -63,6 +72,10 @@ extras::QuestClock readExtrasQuestClock() {
   return questClockSource != nullptr ? questClockSource() : defaultQuestClock();
 }
 
+void setExtrasBooksReadSource(const ExtrasBooksReadSource source) { booksReadSource = source; }
+
+uint32_t readExtrasBooksRead() { return booksReadSource != nullptr ? booksReadSource() : defaultBooksRead(); }
+
 uint32_t extrasBookHash(const std::string& bookPath) {
   return bookPath.empty() ? 0 : extras::stableIdHash(bookPath.c_str());
 }
@@ -102,6 +115,7 @@ void extrasOnBookCompleted(const std::string& bookPath, const std::string& cache
   book.bookHash = extrasBookHash(bookPath);
   if (!cachePath.empty()) book.deviceReadingSeconds = BookReadingStats::load(cachePath).totalReadingSeconds;
   const extras::BookFinishResult result = devicePokemonService().onExtrasBookFinished(book);
+  devicePokemonService().noteExtrasBookAwards();  // after the book is counted
   LOG_INF("PokemonExtras", "Book finished: result %u", static_cast<unsigned>(result));
 }
 

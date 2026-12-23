@@ -129,6 +129,12 @@ bool validateExtrasState(const ExtrasState& state) {
   // Rival
   if (state.rivalPointWon > RIVAL_POINT_COUNT) return false;
 
+  // Awards
+  if ((state.awardsEarned & ~AWARD_MASK) != 0 || (state.awardsTold & ~state.awardsEarned) != 0 ||
+      (state.awardsGiven & ~state.awardsTold) != 0) {
+    return false;
+  }
+
   // Traders
   if (!tradeValid(state)) return false;
 

@@ -10,7 +10,7 @@
 // Versioning is append-only: a later version only adds fields at the end of
 // the payload and bumps `version`; it must still decode every older version
 // (missing tail fields take their ExtrasState defaults). This build writes
-// version 5 and reads versions 1 to 5. A file with a newer version is
+// version 6 and reads versions 1 to 6. A file with a newer version is
 // reported as DecodeStatus::NewerVersion so the store can refuse to overwrite
 // it with older data (for example after flashing an older extras build).
 //
@@ -20,6 +20,7 @@
 //   3  rivalPointWon
 //   4  traders
 //   5  Safari Zone: counted books, tickets, the open visit
+//   6  awards: earned, told, given
 //
 // Adding version N (each change that appends data raises it by exactly one):
 //   1. Set EXTRAS_STORE_VERSION to N.
@@ -46,7 +47,7 @@
 
 namespace pokemon::extras {
 
-constexpr uint8_t EXTRAS_STORE_VERSION = 5;
+constexpr uint8_t EXTRAS_STORE_VERSION = 6;
 constexpr size_t EXTRAS_HEADER_BYTES = 11;
 constexpr size_t EXTRAS_CRC_BYTES = 4;
 
@@ -74,6 +75,8 @@ constexpr size_t EXTRAS_PAYLOAD_V4_BYTES = EXTRAS_PAYLOAD_V3_BYTES + 14;  // 990
 //   visit: balls 1, number 1, species 2, level 1, gender 1, shiny 1,
 //          mood 1, pendingRecord 4                                    =  12
 constexpr size_t EXTRAS_PAYLOAD_V5_BYTES = EXTRAS_PAYLOAD_V4_BYTES + 514 + 2 + 12;  // 1518
+// Version 6 appends the awards: earned 2, told 2, given 2.
+constexpr size_t EXTRAS_PAYLOAD_V6_BYTES = EXTRAS_PAYLOAD_V5_BYTES + 6;  // 1524
 
 // The exact payload size of a version this build reads, or 0.
 constexpr size_t extrasPayloadBytes(const uint8_t version) {
@@ -82,12 +85,13 @@ constexpr size_t extrasPayloadBytes(const uint8_t version) {
   if (version == 3) return EXTRAS_PAYLOAD_V3_BYTES;
   if (version == 4) return EXTRAS_PAYLOAD_V4_BYTES;
   if (version == 5) return EXTRAS_PAYLOAD_V5_BYTES;
+  if (version == 6) return EXTRAS_PAYLOAD_V6_BYTES;
   return 0;
 }
 
 // Size of the file this build writes.
 constexpr size_t EXTRAS_FILE_BYTES =
-    EXTRAS_HEADER_BYTES + extrasPayloadBytes(EXTRAS_STORE_VERSION) + EXTRAS_CRC_BYTES;  // 1533
+    EXTRAS_HEADER_BYTES + extrasPayloadBytes(EXTRAS_STORE_VERSION) + EXTRAS_CRC_BYTES;  // 1539
 static_assert(extrasPayloadBytes(EXTRAS_STORE_VERSION) != 0);
 // Upper bound the store should read from disk. Leaves room for later
 // versions to append without the reader rejecting the file on size alone.
