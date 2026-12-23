@@ -3,8 +3,8 @@
 Personal fork of `thebitsworld/xteink-pokemon-game` for one device: Sergio's Xteink X4 Pro.
 Base: upstream `main` at `ace5fe0` (v2.1.0, 2026-11). Written 2026-11-13.
 
-"Extras" is the name for everything this fork adds. Eight features, built in five milestones
-(after M0 setup).
+"Extras" is the name for everything this fork adds. Eight features were built in five milestones
+(after M0 setup), and five more followed (11 to 15).
 
 **Read [SAVE-SAFETY.md](SAVE-SAFETY.md) before writing any code. Its rules override every spec.**
 
@@ -20,10 +20,15 @@ Base: upstream `main` at `ace5fe0` (v2.1.0, 2026-11). Written 2026-11-13.
 | 7 | Day Care | [features/07-day-care.md](features/07-day-care.md) | M2 |
 | 8 | Daily quests | [features/08-daily-quests.md](features/08-daily-quests.md) | M3 |
 | 10 | Party sleep screen | [features/10-party-sleep-screen.md](features/10-party-sleep-screen.md) | M2 |
+| 11 | Open from books, and what is waiting on Home | [features/11-open-from-books.md](features/11-open-from-books.md) | After M5 |
+| 12 | Rival | [features/12-rival.md](features/12-rival.md) | After M5 |
+| 13 | Traders | [features/13-traders.md](features/13-traders.md) | After M5 |
+| 14 | Safari Zone | [features/14-safari-zone.md](features/14-safari-zone.md) | After M5 |
+| 15 | Awards | [features/15-awards.md](features/15-awards.md) | After M5 |
 
-(Numbers match the original pitch. Feature 4, "books as routes", was not selected. Feature 9,
+(Numbers 1 to 10 match the original pitch. Feature 4, "books as routes", was not selected. Feature 9,
 Nuzlocke, is deferred: its draft spec is parked in [deferred/09-nuzlocke.md](deferred/09-nuzlocke.md)
-and must not be built until Sergio asks for it.)
+and must not be built until Sergio asks for it. None of 11 to 15 was dropped.)
 
 ## Architecture
 
