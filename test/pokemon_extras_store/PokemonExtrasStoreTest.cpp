@@ -10,6 +10,10 @@
 #include <vector>
 
 #include "../pokemon_extras/PokemonExtrasV1Fixture.h"
+#include "../pokemon_extras/PokemonExtrasV2Fixture.h"
+#include "../pokemon_extras/PokemonExtrasV3Fixture.h"
+#include "../pokemon_extras/PokemonExtrasV4Fixture.h"
+#include "../pokemon_extras/PokemonExtrasV5Fixture.h"
 #include "PokemonCrc32.h"
 #include "PokemonExtras.h"
 #include "PokemonExtrasCodec.h"
@@ -60,24 +64,34 @@ void write32(uint8_t* bytes, const size_t offset, const uint32_t value) {
   for (size_t index = 0; index < 4; ++index) bytes[offset + index] = static_cast<uint8_t>(value >> (8U * index));
 }
 
-// A CRC-valid file of the next version (8 payload bytes appended), as a newer extras
-// build would write it.
-std::vector<uint8_t> newerVersionFile(const uint32_t sequence) {
+// A CRC-valid file of the next version, `fileBytes` long, as a newer extras build
+// would write it. 0 means this version's file with 8 payload bytes appended.
+std::vector<uint8_t> newerVersionFile(const uint32_t sequence, size_t fileBytes = 0) {
+  if (fileBytes == 0) fileBytes = pokemon::extras::EXTRAS_FILE_BYTES + 8;
   ExtrasState state{};
   pokemon::extras::seedRandom(state, 99);
   pokemon::extras::ExtrasFileBytes bytes{};
   CHECK(pokemon::extras::encodeExtrasFile(state, sequence, bytes));
   std::vector<uint8_t> file(bytes.begin(), bytes.end() - pokemon::extras::EXTRAS_CRC_BYTES);
+  const size_t crcOffset = fileBytes - pokemon::extras::EXTRAS_CRC_BYTES;
+  file.resize(crcOffset, 0x5A);
   file[4] = pokemon::extras::EXTRAS_STORE_VERSION + 1;
-  const uint16_t payload = static_cast<uint16_t>(
-      pokemon::extras::extrasPayloadBytes(pokemon::extras::EXTRAS_STORE_VERSION) + 8);
+  const uint16_t payload = static_cast<uint16_t>(crcOffset - pokemon::extras::EXTRAS_HEADER_BYTES);
   file[5] = static_cast<uint8_t>(payload);
   file[6] = static_cast<uint8_t>(payload >> 8U);
-  for (int extra = 0; extra < 8; ++extra) file.push_back(0x5A);
-  const size_t crcOffset = file.size();
-  file.resize(file.size() + pokemon::extras::EXTRAS_CRC_BYTES);
+  file.resize(fileBytes);
   write32(file.data(), crcOffset, pokemon::updatePokemonCrc32(0xFFFFFFFFU, file.data(), crcOffset) ^ 0xFFFFFFFFU);
   return file;
+}
+
+// This build's own file with Eggs switched off.
+std::vector<uint8_t> currentVersionFile(const uint32_t sequence) {
+  ExtrasState state{};
+  pokemon::extras::seedRandom(state, 5);
+  pokemon::extras::setFeatureEnabled(state, Feature::Eggs, false);
+  pokemon::extras::ExtrasFileBytes bytes{};
+  CHECK(pokemon::extras::encodeExtrasFile(state, sequence, bytes));
+  return {bytes.begin(), bytes.end()};
 }
 
 ExtrasState progressState(const ExtrasState& base) {
@@ -244,6 +258,111 @@ void aNewerVersionFileLoadsDefaultsAndIsNeverWritten() {
   CHECK(readFile(STORE_PATH_A) == olderNewerA);
 }
 
+void aLargerFileFromANewerBuildIsReadOnlyAndKept() {
+  // Both sides of the read limit: read in full up to it, header only above it.
+  constexpr size_t READ_MAX = pokemon::extras::EXTRAS_FILE_READ_MAX_BYTES;
+  for (const size_t fileBytes : {size_t{4000}, READ_MAX, READ_MAX + 1, size_t{20000}}) {
+    for (const bool newerFileIsNewest : {true, false}) {
+      for (const bool newerFileIsA : {true, false}) {
+        Storage.clear();
+        const char* newerPath = newerFileIsA ? STORE_PATH_A : STORE_PATH_B;
+        const char* otherPath = newerFileIsA ? STORE_PATH_B : STORE_PATH_A;
+        writeFile(newerPath, newerVersionFile(newerFileIsNewest ? 9 : 1, fileBytes));
+        writeFile(otherPath, currentVersionFile(5));
+        const std::vector<uint8_t> beforeNewer = readFile(newerPath);
+        const std::vector<uint8_t> beforeOther = readFile(otherPath);
+        CHECK(beforeNewer.size() == fileBytes);
+
+        PokemonExtrasStore store(testEntropy);
+        CHECK(store.readOnly());
+        // The newest slot decides what is shown: defaults, or this build's own file.
+        CHECK(store.isFeatureEnabled(Feature::Eggs) == newerFileIsNewest);
+        CHECK(!store.commit(progressState(store.state())));
+        CHECK(!store.setFeatureEnabled(Feature::DayCare, false));
+        CHECK(!store.resetProgress());
+        CHECK(readFile(newerPath) == beforeNewer);
+        CHECK(readFile(otherPath) == beforeOther);
+      }
+    }
+  }
+
+  // With no second slot, none is created.
+  Storage.clear();
+  writeFile(STORE_PATH_A, newerVersionFile(1, READ_MAX + 1));
+  PokemonExtrasStore store(testEntropy);
+  CHECK(store.readOnly());
+  CHECK(!store.commit(progressState(store.state())));
+  CHECK(!Storage.exists(STORE_PATH_B));
+}
+
+void anOversizedFileThatIsNotFromANewerBuildIsStillIgnored() {
+  constexpr size_t SIZE = pokemon::extras::EXTRAS_FILE_READ_MAX_BYTES + 1;
+  std::vector<uint8_t> badMagic = newerVersionFile(9, SIZE);
+  badMagic[0] = 'X';
+  std::vector<uint8_t> sameVersion = newerVersionFile(9, SIZE);
+  sameVersion[4] = pokemon::extras::EXTRAS_STORE_VERSION;
+  std::vector<uint8_t> olderVersion = newerVersionFile(9, SIZE);
+  olderVersion[4] = 1;
+  std::vector<uint8_t> versionZero = newerVersionFile(9, SIZE);
+  versionZero[4] = 0;
+
+  for (const auto& bytes : {badMagic, sameVersion, olderVersion, versionZero}) {
+    Storage.clear();
+    writeFile(STORE_PATH_A, bytes);
+    writeFile(STORE_PATH_B, currentVersionFile(5));
+    PokemonExtrasStore store(testEntropy);
+    CHECK(!store.readOnly());
+    CHECK(!store.isFeatureEnabled(Feature::Eggs));  // the good slot, despite the lower sequence
+    CHECK(store.setFeatureEnabled(Feature::DayCare, false));
+    PokemonExtrasStore reader(testEntropy);
+    CHECK(!reader.isFeatureEnabled(Feature::DayCare));
+  }
+}
+
+void anOversizedFileWhoseHeaderCannotBeReadIsNotWrittenOver() {
+  Storage.clear();
+  writeFile(STORE_PATH_A, newerVersionFile(9, pokemon::extras::EXTRAS_FILE_READ_MAX_BYTES + 1));
+  const std::vector<uint8_t> before = readFile(STORE_PATH_A);
+
+  PokemonExtrasStore store(testEntropy);
+  Storage.setFailRead(true);
+  CHECK(!store.setFeatureEnabled(Feature::Eggs, false));
+  Storage.setFailRead(false);
+  CHECK(store.readOnly());  // recovered on the next call
+  CHECK(readFile(STORE_PATH_A) == before);
+  CHECK(!Storage.exists(STORE_PATH_B));
+}
+
+void everyVersionThisBuildReadsStillLoads() {
+  const std::vector<std::vector<uint8_t>> files = {
+      {EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE)},
+      {EXTRAS_V2_FIXTURE, EXTRAS_V2_FIXTURE + sizeof(EXTRAS_V2_FIXTURE)},
+      {EXTRAS_V3_FIXTURE, EXTRAS_V3_FIXTURE + sizeof(EXTRAS_V3_FIXTURE)},
+      {EXTRAS_V4_FIXTURE, EXTRAS_V4_FIXTURE + sizeof(EXTRAS_V4_FIXTURE)},
+      {EXTRAS_V5_FIXTURE, EXTRAS_V5_FIXTURE + sizeof(EXTRAS_V5_FIXTURE)},
+      currentVersionFile(7),
+  };
+  static_assert(pokemon::extras::EXTRAS_STORE_VERSION == 6, "add the new version's file above");
+
+  uint8_t version = 0;
+  for (const auto& file : files) {
+    CHECK(file[4] == ++version);
+    ExtrasState expected{};
+    uint32_t sequence = 0;
+    CHECK(pokemon::extras::decodeExtrasFile(file.data(), file.size(), expected, sequence) ==
+          pokemon::extras::DecodeStatus::Ok);
+
+    Storage.clear();
+    writeFile(STORE_PATH_A, file);
+    PokemonExtrasStore store(testEntropy);
+    CHECK(!store.readOnly());
+    CHECK(store.state() == expected);
+    CHECK(store.commit(expected));  // and is writable, in the other slot
+    CHECK(readFile(STORE_PATH_A) == file);
+    CHECK(readFile(STORE_PATH_B).size() == pokemon::extras::EXTRAS_FILE_BYTES);
+  }
+}
+
 void aWriteFailureLeavesTheActiveFileAndMemoryUnchanged() {
   Storage.clear();
   PokemonExtrasStore store(testEntropy);
@@ -338,6 +457,10 @@ int main() {
   corruptingTheNewerFileFallsBackToTheOlderOne();
   invalidFilesAreEmptyExtrasNotAnError();
   aNewerVersionFileLoadsDefaultsAndIsNeverWritten();
+  aLargerFileFromANewerBuildIsReadOnlyAndKept();
+  anOversizedFileThatIsNotFromANewerBuildIsStillIgnored();
+  anOversizedFileWhoseHeaderCannotBeReadIsNotWrittenOver();
+  everyVersionThisBuildReadsStillLoads();
   aWriteFailureLeavesTheActiveFileAndMemoryUnchanged();
   aCorruptedWriteIsDetectedAndDoesNotBecomeActive();
   anInvalidStateIsRefused();
