@@ -34,8 +34,13 @@
 //      hold it as On; to start one Off, clear it when decoding version < N.
 //   5. In PokemonExtrasCodecTest, keep every older version's fixture and add
 //      one for version N-1, written by the encoder before the change.
-//   6. Keep the file within EXTRAS_FILE_READ_MAX_BYTES: an older build treats
-//      a larger file as corrupt, not newer, and would write over it.
+//   6. The file may grow. From this rule on, a build reads a file of up to
+//      EXTRAS_FILE_READ_MAX_BYTES (8192) in full and only the header of a
+//      larger one, so it is safe with any larger file from a newer version.
+//      Builds up to commit 1d4f438 are safe only up to 2,048 bytes: they treat
+//      a larger file as corrupt and would write over it. Never move the magic,
+//      version or sequence in the header. A version whose file passes the read
+//      limit must raise the limit so that it can read its own file.
 //
 // The .cpp compiles to nothing unless CROSSINK_POKEMON_EXTRAS is defined.
 
@@ -93,9 +98,9 @@ constexpr size_t extrasPayloadBytes(const uint8_t version) {
 constexpr size_t EXTRAS_FILE_BYTES =
     EXTRAS_HEADER_BYTES + extrasPayloadBytes(EXTRAS_STORE_VERSION) + EXTRAS_CRC_BYTES;  // 1539
 static_assert(extrasPayloadBytes(EXTRAS_STORE_VERSION) != 0);
-// Upper bound the store should read from disk. Leaves room for later
-// versions to append without the reader rejecting the file on size alone.
-constexpr size_t EXTRAS_FILE_READ_MAX_BYTES = 2048;
+// Largest file the store reads in full. Of a larger one it reads only the header
+// (decodeNewerExtrasHeader), to tell a newer build's file from a damaged one.
+constexpr size_t EXTRAS_FILE_READ_MAX_BYTES = 8192;
 static_assert(EXTRAS_FILE_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
 
 using ExtrasFileBytes = std::array<uint8_t, EXTRAS_FILE_BYTES>;
@@ -115,5 +120,9 @@ bool encodeExtrasFile(const ExtrasState& state, uint32_t sequence, ExtrasFileByt
 // `sequence` is still set (header and CRC were valid) so the store can pick
 // the newest slot.
 DecodeStatus decodeExtrasFile(const uint8_t* data, size_t size, ExtrasState& output, uint32_t& sequence);
+
+// For a file too large to read and CRC-check. True, with `sequence` set, if the
+// EXTRAS_HEADER_BYTES at `header` are an extras header of a newer version.
+bool decodeNewerExtrasHeader(const uint8_t* header, uint32_t& sequence);
 
 }  // namespace pokemon::extras

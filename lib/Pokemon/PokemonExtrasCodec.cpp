@@ -232,6 +232,15 @@ DecodeStatus decodeExtrasFile(const uint8_t* data, const size_t size, ExtrasStat
   return DecodeStatus::Ok;
 }
 
+bool decodeNewerExtrasHeader(const uint8_t* header, uint32_t& sequence) {
+  for (size_t index = 0; index < 4; ++index) {
+    if (header[index] != MAGIC[index]) return false;
+  }
+  if (header[4] <= EXTRAS_STORE_VERSION) return false;
+  sequence = read32(header, 7);
+  return true;
+}
+
 }  // namespace pokemon::extras
 
 #endif

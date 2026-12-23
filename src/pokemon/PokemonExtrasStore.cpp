@@ -23,8 +23,6 @@ constexpr const char* STORE_DIRECTORY = "/.crosspoint";
 constexpr const char* STORE_PATH_A = "/.crosspoint/pokemon-extras-a.bin";
 constexpr const char* STORE_PATH_B = "/.crosspoint/pokemon-extras-b.bin";
 
-using ReadBuffer = std::array<uint8_t, extras::EXTRAS_FILE_READ_MAX_BYTES>;
-
 uint32_t hardwareEntropy() {
 #if defined(SIMULATOR) || defined(POKEMON_SERVICE_HOST_TEST)
   return std::random_device{}();
@@ -56,6 +54,19 @@ bool discardSlotFiles() {
 
 enum class SlotResult : uint8_t { Missing, Invalid, Ok, NewerVersion, ReadFailed };
 
+// A file over the read limit cannot be checked, but a newer build may have
+// written it: its header says so, and then it must never be written over.
+SlotResult inspectOversizedSlot(FsFile& file, const char* path, uint32_t& sequence) {
+  std::array<uint8_t, extras::EXTRAS_HEADER_BYTES> header{};
+  if (!readExact(file, header.data(), header.size())) {
+    LOG_ERR("PokemonExtrasStore", "Short read on %s", path);
+    return SlotResult::ReadFailed;
+  }
+  if (extras::decodeNewerExtrasHeader(header.data(), sequence)) return SlotResult::NewerVersion;
+  LOG_ERR("PokemonExtrasStore", "Extras slot is too large, ignoring %s", path);
+  return SlotResult::Invalid;
+}
+
 // Reads and decodes one slot. Missing and Invalid both mean "not a candidate"
 // (SAVE-SAFETY R5). ReadFailed says nothing about the contents (open failed,
 // out of memory, short read), so load() must not treat it as an empty slot.
@@ -67,25 +78,32 @@ SlotResult inspectSlot(const char* path, extras::ExtrasState& output, uint32_t& 
     return SlotResult::ReadFailed;
   }
   const uint64_t fileSize = file.fileSize64();
-  if (fileSize == 0 || fileSize > extras::EXTRAS_FILE_READ_MAX_BYTES) {
-    LOG_ERR("PokemonExtrasStore", "Extras slot has an impossible size, ignoring %s", path);
+  if (fileSize == 0) {
+    LOG_ERR("PokemonExtrasStore", "Extras slot is empty, ignoring %s", path);
     file.close();
     return SlotResult::Invalid;
   }
-  std::unique_ptr<ReadBuffer> bytes(new (std::nothrow) ReadBuffer());
+  if (fileSize > extras::EXTRAS_FILE_READ_MAX_BYTES) {
+    const SlotResult result = inspectOversizedSlot(file, path, sequence);
+    file.close();
+    return result;
+  }
+  // Only as large as the file, so the usual small one does not need the limit's
+  // worth of free heap.
+  const size_t size = static_cast<size_t>(fileSize);
+  std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[size]);
   if (!bytes) {
     LOG_ERR("PokemonExtrasStore", "Out of memory reading %s", path);
     file.close();
     return SlotResult::ReadFailed;
   }
-  const size_t size = static_cast<size_t>(fileSize);
-  const bool readOk = readExact(file, bytes->data(), size);
+  const bool readOk = readExact(file, bytes.get(), size);
   file.close();
   if (!readOk) {
     LOG_ERR("PokemonExtrasStore", "Short read on %s", path);
     return SlotResult::ReadFailed;
   }
-  switch (extras::decodeExtrasFile(bytes->data(), size, output, sequence)) {
+  switch (extras::decodeExtrasFile(bytes.get(), size, output, sequence)) {
     case extras::DecodeStatus::Ok:
       return SlotResult::Ok;
     case extras::DecodeStatus::NewerVersion:
@@ -113,7 +131,7 @@ void PokemonExtrasStore::load() {
   sequence_ = 0;
   loaded_ = true;
 
-  // Heap, not stack: two ~1 KB states plus the 2 KB read buffer would be a
+  // Heap, not stack: two ~1 KB states would be a
   // lot for the task stacks this can run on (see PokemonIvEvStore::load()).
   std::unique_ptr<extras::ExtrasState> stateA(new (std::nothrow) extras::ExtrasState());
   std::unique_ptr<extras::ExtrasState> stateB(new (std::nothrow) extras::ExtrasState());
