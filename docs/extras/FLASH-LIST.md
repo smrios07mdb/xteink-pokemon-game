@@ -48,8 +48,9 @@ Switches are in **Pokémon > Settings > Extras**. All start on, except Party sle
 
 ## 4. After a day of use
 
-- Open `/.crosspoint/extras-health.txt` on the card and write its lowest numbers in
-  [PROGRESS.md](PROGRESS.md). Then delete the file: it stops growing at 4 KB.
+- Open `/.crosspoint/extras-health.txt` on the card. Each line has the lowest numbers of one restart.
+- Write the lowest of each number in the "Extras stack room" row of [PROGRESS.md](PROGRESS.md).
+  Then delete the file: it stops growing at 4 KB.
 
 ## Going back to the earlier firmware
 

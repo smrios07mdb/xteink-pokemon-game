@@ -21,13 +21,22 @@ struct ExtrasHealth {
   uint32_t heapLowBytes = 0;          // least free internal heap this boot
 };
 
-// Appends one line. False if it could not be written, and once the line would
-// take the file past EXTRAS_HEALTH_MAX_BYTES (existing lines are kept).
-bool appendExtrasHealth(const ExtrasHealth& health);
+// One task's line in the file for this boot. It holds the lowest numbers so far.
+struct ExtrasHealthLine {
+  bool written = false;
+  uint32_t offset = 0;  // where the line starts in the file
+  ExtrasHealth lowest{};
+};
 
-// Logs the current numbers, and appends them to the file the first time each
-// task calls this after a restart. Best effort: a failure changes nothing for
-// the caller. Does nothing in the simulator and in host tests.
+// Adds the line, or rewrites it in place once a number is lower than the line
+// says. Its event is then the one that measured the new low. False if the file
+// could not be written, or a new line would take it past EXTRAS_HEALTH_MAX_BYTES
+// (existing lines are kept). `line` changes only when the file did.
+bool saveExtrasHealth(ExtrasHealthLine& line, const ExtrasHealth& health);
+
+// Logs the current numbers and keeps this boot's lowest ones in the file, one
+// line per task. Best effort: a failure changes nothing for the caller, and the
+// next call tries again. Does nothing in the simulator and in host tests.
 #if !defined(SIMULATOR) && !defined(POKEMON_SERVICE_HOST_TEST)
 void noteExtrasHealth(const char* event);
 #else
