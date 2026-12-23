@@ -152,10 +152,34 @@ bool beginHatch(ExtrasState& state, const uint32_t requestedRecordId) {
   return true;
 }
 
+bool appendAsCatch(PokemonState& mainState, const PokemonRecord& record, RecordMutation& mutation) {
+  if (mutation.kind != RecordMutationKind::None || !validateState(mainState) || !validateRecord(record)) return false;
+  PokemonState candidate = mainState;
+  if (!markSpecies(candidate.seenSpecies, record.speciesId) ||
+      !markSpecies(candidate.caughtSpecies, record.speciesId)) {
+    return false;
+  }
+  for (const uint32_t partyRecordId : candidate.partyRecordIds) {
+    if (partyRecordId == record.recordId) return false;  // id already in use
+  }
+  for (uint32_t& partyRecordId : candidate.partyRecordIds) {
+    if (partyRecordId == 0) {
+      partyRecordId = record.recordId;
+      break;
+    }
+  }
+  if (!validateState(candidate)) return false;
+
+  mutation.kind = RecordMutationKind::Append;
+  mutation.requestedRecordId = record.recordId;
+  mutation.record = record;
+  mainState = candidate;
+  return true;
+}
+
 bool buildHatchedRecord(const ExtrasState& state, PokemonState& mainState, const uint32_t requestedRecordId,
                         const Gender gender, const char* nickname, RecordMutation& mutation) {
-  if (requestedRecordId == 0 || state.pendingHatchRecordId != requestedRecordId || !isEggReadyToHatch(state) ||
-      mutation.kind != RecordMutationKind::None || !validateState(mainState)) {
+  if (requestedRecordId == 0 || state.pendingHatchRecordId != requestedRecordId || !isEggReadyToHatch(state)) {
     return false;
   }
   PokemonRecord hatched{};
@@ -167,30 +191,7 @@ bool buildHatchedRecord(const ExtrasState& state, PokemonState& mainState, const
   hatched.origin = Origin::Caught;
   if ((state.eggFlags & EGG_FLAG_SHINY) != 0) hatched.flags |= recordFlag(RecordFlag::Shiny);
 
-  PokemonState candidate = mainState;
-  if (!setNickname(hatched, nickname == nullptr ? "" : nickname) || !validateRecord(hatched) ||
-      !markSpecies(candidate.seenSpecies, hatched.speciesId) ||
-      !markSpecies(candidate.caughtSpecies, hatched.speciesId)) {
-    return false;
-  }
-  for (uint32_t& partyRecordId : candidate.partyRecordIds) {
-    if (partyRecordId == requestedRecordId) return false;  // id already in use
-  }
-  for (uint32_t& partyRecordId : candidate.partyRecordIds) {
-    if (partyRecordId == 0) {
-      partyRecordId = hatched.recordId;
-      break;
-    }
-  }
-  if (!validateState(candidate)) return false;
-
-  RecordMutation result = mutation;
-  result.kind = RecordMutationKind::Append;
-  result.requestedRecordId = requestedRecordId;
-  result.record = hatched;
-  mainState = candidate;
-  mutation = result;
-  return true;
+  return setNickname(hatched, nickname == nullptr ? "" : nickname) && appendAsCatch(mainState, hatched, mutation);
 }
 
 void rollEggIvs(const RandomSource& random, const bool shiny, std::array<uint8_t, STAT_COUNT>& iv) {

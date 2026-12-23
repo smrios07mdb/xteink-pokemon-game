@@ -146,6 +146,22 @@ void visitV4(IO& io, State& s) {
   io.u8(s.tradePending);
 }
 
+template <typename IO, typename State>
+void visitV5(IO& io, State& s) {
+  io.u16(s.safariBookCount);
+  for (auto& hash : s.safariBookHashes) io.u32(hash);
+  io.u8(s.safariMisses);
+  io.u8(s.safariTickets);
+  io.u8(s.safariBalls);
+  io.u8(s.safariNumber);
+  io.u16(s.safariSpeciesId);
+  io.u8(s.safariLevel);
+  io.u8(s.safariGender);
+  io.u8(s.safariShiny);
+  io.u8(s.safariMood);
+  io.u32(s.safariPendingRecordId);
+}
+
 // Every version's fields, oldest first, up to `version`.
 template <typename IO, typename State>
 void visitFields(IO& io, State& s, const uint8_t version) {
@@ -153,6 +169,7 @@ void visitFields(IO& io, State& s, const uint8_t version) {
   if (version >= 2) visitV2(io, s);
   if (version >= 3) visitV3(io, s);
   if (version >= 4) visitV4(io, s);
+  if (version >= 5) visitV5(io, s);
 }
 
 }  // namespace

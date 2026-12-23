@@ -37,6 +37,7 @@ WaitingSet waitingInExtras(const ExtrasState& state) {
   if (isFeatureEnabled(state, Feature::Eggs) && isEggReadyToHatch(state)) set |= waitingBit(Waiting::EggReady);
   // questRewardsReadyMask() is already 0 with Daily quests off.
   if (questRewardsReadyMask(state) != 0) set |= waitingBit(Waiting::QuestReward);
+  if (isFeatureEnabled(state, Feature::Safari) && state.safariTickets > 0) set |= waitingBit(Waiting::SafariTicket);
   return set;
 }
 

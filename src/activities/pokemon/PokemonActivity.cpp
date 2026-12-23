@@ -111,6 +111,8 @@ const char* extrasFeatureLabel(const int index) {
       return tr(STR_POKEMON_EXTRAS_RIVAL);
     case pokemon::extras::Feature::Traders:
       return tr(STR_POKEMON_EXTRAS_TRADERS);
+    case pokemon::extras::Feature::Safari:
+      return tr(STR_POKEMON_SAFARI_ZONE);
   }
   return "";
 }
@@ -882,6 +884,8 @@ void PokemonActivity::loadInitialScreen() {
 #if defined(CROSSINK_POKEMON_EXTRAS)
     // Pokemon menu open (docs/extras/M3-HOOKS.md): a new day may have begun,
     // and a ready egg hatches. Both best effort: a failure shows the menu.
+    // First, a Safari catch cut off mid-save: nothing may append a record before it.
+    service_.settleExtrasSafariCatch();
     service_.refreshDailyQuests();
     // M4: a book boss held for a full queue goes in now if there is room;
     // then the boss message and the Kindle minutes, once.
@@ -995,6 +999,8 @@ bool PokemonActivity::isChoiceButtonScreen() const {
     case Screen::RematchConfirm:
     case Screen::Trade:
     case Screen::TradeConfirm:
+    case Screen::Safari:
+    case Screen::SafariConfirm:
     case Screen::Extras:
     case Screen::Quests:
     case Screen::Tower:
@@ -1041,7 +1047,11 @@ Rect PokemonActivity::choiceCellRect(const int index) const {
   const int columns = choiceColumns();
   const int rows = (count + columns - 1) / columns;
   int top = listTop();
-  if (screen_ == Screen::Event || screen_ == Screen::Message) {
+  bool bottomAnchored = screen_ == Screen::Event || screen_ == Screen::Message;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  bottomAnchored = bottomAnchored || screen_ == Screen::Safari;
+#endif
+  if (bottomAnchored) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     top = renderer.getScreenHeight() - metrics.buttonHintsHeight - rows * MENU_GRID_ROW_HEIGHT - 8;
   }
@@ -1162,11 +1172,13 @@ int PokemonActivity::logicalCount() const {
     case Screen::RematchConfirm:
     case Screen::Trade:
     case Screen::TradeConfirm:
+    case Screen::SafariConfirm:
 #endif
       return screen_ == Screen::Move ? snapshot_.partyCount : 2;
     case Screen::Menu:
 #if defined(CROSSINK_POKEMON_EXTRAS)
       return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0) +
+             (menuSafariIndex() >= 0 ? 1 : 0) +
              (menuRivalIndex() >= 0 ? 1 : 0);
 #else
       return 8;
@@ -1181,6 +1193,8 @@ int PokemonActivity::logicalCount() const {
       return static_cast<int>(pokemon::extras::DAILY_QUEST_SLOTS) + (questReadyMask_ != 0 ? 1 : 0);
     case Screen::Tower:
       return towerRowCount();
+    case Screen::Safari:
+      return 4;  // Ball, Bait, Rock, Leave
 #endif
       return SETTINGS_TOGGLE_COUNT + 3;
     case Screen::Party:
@@ -1274,7 +1288,9 @@ int PokemonActivity::listTop() const {
       screen_ == Screen::PcReleaseConfirm || screen_ == Screen::EvolveConfirm)
     top += 72;
 #if defined(CROSSINK_POKEMON_EXTRAS)
-  if (screen_ == Screen::RematchConfirm || screen_ == Screen::TradeConfirm) top += 72;
+  if (screen_ == Screen::RematchConfirm || screen_ == Screen::TradeConfirm || screen_ == Screen::SafariConfirm) {
+    top += 72;
+  }
   if (screen_ == Screen::Trade) top += TRADE_OFFER_HEIGHT;
 #endif
   if (screen_ == Screen::Gender) top += 180;
@@ -1583,11 +1599,101 @@ void PokemonActivity::renderTradeOffer(const int contentTop) {
   column(1, tr(STR_POKEMON_TRADE_GET), tradeOffer_.speciesId, speciesName(tradeOffer_.speciesId));
 }
 
+// --- Safari Zone (docs/extras/features/14-safari-zone.md) ----------------------
+
+int PokemonActivity::menuSafariIndex() const {
+  if (!service_.extrasSafariShown()) return -1;
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0);
+}
+
+void PokemonActivity::askSafari() {
+  const auto& state = pokemon::devicePokemonExtrasStore().state();
+  const bool leaving = pokemon::extras::safariVisitOpen(state);
+  if (leaving) {
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_SAFARI_LEAVE_QUESTION), static_cast<unsigned>(state.safariBalls));
+  } else {
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_SAFARI_ENTER),
+             static_cast<unsigned>(pokemon::extras::SAFARI_BALLS), static_cast<unsigned>(pokemon::extras::SAFARI_POKEMON),
+             static_cast<unsigned>(state.safariTickets));
+  }
+  setScreen(Screen::SafariConfirm, leaving ? 1 : 0);  // leaving cannot be undone: No is the safe start
+}
+
+void PokemonActivity::playSafari(const pokemon::extras::SafariAction action) {
+  using pokemon::extras::SafariAction;
+  using pokemon::extras::SafariOutcome;
+  const uint16_t species = pokemon::devicePokemonExtrasStore().state().safariSpeciesId;
+  pokemon::extras::SafariTurn turn{};
+  uint32_t recordId = 0;
+  const pokemon::ServiceStatus status = service_.playExtrasSafari(action, turn, recordId);
+  if (status != pokemon::ServiceStatus::Ok) {
+    showMessage(status == pokemon::ServiceStatus::BoxFull ? tr(STR_POKEMON_BOX_FULL) : tr(STR_POKEMON_SAVE_ERROR),
+                pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()) ? Screen::Safari
+                                                                                              : Screen::Menu);
+    return;
+  }
+  safariLog_[0] = '\0';
+  if (turn.outcome == SafariOutcome::Caught) {
+    if (!refreshSnapshot()) return;
+    safariCatchId_ = recordId;
+    nicknamePrompt_ = pokemon::PokemonPromptContext::forCaught(species, recordId);
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_NICKNAME_QUESTION), speciesName(species));
+    setScreen(Screen::NicknameQuestion);
+    return;
+  }
+  if (turn.outcome == SafariOutcome::Fled) {
+    snprintf(safariLog_, sizeof(safariLog_), tr(STR_POKEMON_SAFARI_FLED), speciesName(species));
+  } else if (action == SafariAction::Ball) {
+    snprintf(safariLog_, sizeof(safariLog_), tr(STR_POKEMON_BROKE_FREE), speciesName(species));
+  } else {
+    snprintf(safariLog_, sizeof(safariLog_), "%s",
+             action == SafariAction::Bait ? tr(STR_POKEMON_SAFARI_THREW_BAIT) : tr(STR_POKEMON_SAFARI_THREW_ROCK));
+  }
+  if (turn.visitOver) {
+    char text[sizeof(message_)];
+    const bool lastBall = turn.outcome == SafariOutcome::Stayed;
+    snprintf(text, sizeof(text), "%s\n%s%s%s", safariLog_, lastBall ? tr(STR_POKEMON_SAFARI_NO_BALLS) : "",
+             lastBall ? "\n" : "", tr(STR_POKEMON_SAFARI_OVER));
+    safariLog_[0] = '\0';
+    showMessage(text, Screen::Menu);
+    return;
+  }
+  setScreen(Screen::Safari, selected_);  // the same button stays under the finger
+}
+
+void PokemonActivity::renderSafari(const int contentTop) {
+  const auto& state = pokemon::devicePokemonExtrasStore().state();
+  if (!pokemon::extras::safariVisitOpen(state)) return;
+  renderWildPokemon(contentTop, state.safariSpeciesId, state.safariLevel,
+                    static_cast<pokemon::Gender>(state.safariGender), state.safariShiny != 0);
+  char line[128];
+  int y = contentTop + 224;
+  snprintf(line, sizeof(line), tr(STR_POKEMON_SAFARI_LEFT), static_cast<unsigned>(state.safariBalls),
+           static_cast<unsigned>(state.safariNumber), static_cast<unsigned>(pokemon::extras::SAFARI_POKEMON));
+  centered(renderer, UI_12_FONT_ID, y, line, EpdFontFamily::BOLD);
+  y += 44;
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  if (safariLog_[0] != '\0') {
+    centered(renderer, UI_10_FONT_ID, y, safariLog_);
+    y += lineHeight;
+  }
+  if (state.safariMood == pokemon::extras::SAFARI_MOOD_START) return;
+  snprintf(line, sizeof(line),
+           state.safariMood < pokemon::extras::SAFARI_MOOD_START ? tr(STR_POKEMON_SAFARI_CALM)
+                                                                 : tr(STR_POKEMON_SAFARI_ANGRY),
+           speciesName(state.safariSpeciesId));
+  for (const auto& wrapped : renderer.wrappedText(UI_10_FONT_ID, line, renderer.getScreenWidth() - 48, 3)) {
+    centered(renderer, UI_10_FONT_ID, y, wrapped.c_str());
+    y += lineHeight;
+  }
+}
+
 // --- Rival (docs/extras/features/12-rival.md) ---------------------------------
 
 int PokemonActivity::menuRivalIndex() const {
   if (service_.extrasRivalPoint(snapshot_.state) == 0) return -1;
-  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0);
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0) +
+         (menuSafariIndex() >= 0 ? 1 : 0);
 }
 
 void PokemonActivity::startRivalBattle() {
@@ -1958,6 +2064,25 @@ void PokemonActivity::finishStarter(const char* nickname) {
   setScreen(Screen::Menu);
 }
 
+void PokemonActivity::leaveNicknamePrompt() {
+  const Screen next = pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  const bool fromSafari = safariCatchId_ != 0 && nicknamePrompt_.recordId == safariCatchId_;
+  safariCatchId_ = 0;
+  nicknamePrompt_ = {};
+  if (fromSafari) {
+    service_.settleExtrasSafariCatch();  // only when the catch's last save failed
+    if (pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()))
+      setScreen(Screen::Safari);
+    else
+      showMessage(tr(STR_POKEMON_SAFARI_OVER), next);
+    return;
+  }
+#endif
+  nicknamePrompt_ = {};
+  setScreen(next);
+}
+
 void PokemonActivity::openNickname(const uint32_t recordId, const bool starter, const Screen cancelScreen,
                                     const bool routeSuccessThroughPendingEvent) {
   auto keyboard = makeUniqueNoThrow<KeyboardEntryActivity>(renderer, mappedInput, tr(STR_POKEMON_NICKNAME), "", 32,
@@ -1980,10 +2105,12 @@ void PokemonActivity::openNickname(const uint32_t recordId, const bool starter, 
           finishStarter(keyboardResult->text.c_str());
         } else if (service_.renamePokemon(recordId, keyboardResult->text) == pokemon::ServiceStatus::Ok) {
           if (!refreshSnapshot()) return;
-          nicknamePrompt_ = {};
-          setScreen(routeSuccessThroughPendingEvent
-                        ? (pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event)
-                        : cancelScreen);
+          if (routeSuccessThroughPendingEvent) {
+            leaveNicknamePrompt();
+          } else {
+            nicknamePrompt_ = {};
+            setScreen(cancelScreen);
+          }
         } else {
           showMessage(tr(STR_POKEMON_SAVE_ERROR), routeSuccessThroughPendingEvent ? Screen::Menu : cancelScreen);
         }
@@ -3117,8 +3244,7 @@ void PokemonActivity::activate() {
       } else if (nicknamePrompt_.isStarter())
         finishStarter("");
       else {
-        nicknamePrompt_ = {};
-        setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+        leaveNicknamePrompt();
       }
       return;
     case Screen::Menu:
@@ -3129,6 +3255,14 @@ void PokemonActivity::activate() {
       }
       if (selected_ == menuRivalIndex()) {
         startRivalBattle();
+        return;
+      }
+      if (selected_ == menuSafariIndex()) {
+        safariLog_[0] = '\0';
+        if (pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()))
+          setScreen(Screen::Safari);
+        else
+          askSafari();
         return;
       }
       if (menuShowsQuests() && selected_ == MENU_QUESTS_INDEX) {
@@ -3190,6 +3324,26 @@ void PokemonActivity::activate() {
         return;
       }
       startRematch(gymIndex);
+      return;
+    }
+    case Screen::Safari:
+      if (selected_ == 3)
+        askSafari();
+      else
+        playSafari(static_cast<pokemon::extras::SafariAction>(selected_));
+      return;
+    case Screen::SafariConfirm: {
+      const bool leaving = pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state());
+      if (selected_ != 0) {
+        setScreen(leaving ? Screen::Safari : Screen::Menu);
+        return;
+      }
+      const pokemon::ServiceStatus status = leaving ? service_.leaveExtrasSafari() : service_.beginExtrasSafari();
+      if (status == pokemon::ServiceStatus::Ok)
+        setScreen(leaving ? Screen::Menu : Screen::Safari);
+      else
+        showMessage(status == pokemon::ServiceStatus::BoxFull ? tr(STR_POKEMON_BOX_FULL) : tr(STR_POKEMON_SAVE_ERROR),
+                    Screen::Menu);
       return;
     }
     case Screen::Extras: {
@@ -4075,8 +4229,7 @@ void PokemonActivity::goBack() {
       if (nicknamePrompt_.isStarter())
         setScreen(Screen::Gender);
       else {
-        nicknamePrompt_ = {};
-        setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+        leaveNicknamePrompt();
       }
       return;
     case Screen::Summary:
@@ -4182,6 +4335,10 @@ void PokemonActivity::goBack() {
       return;
     case Screen::RematchConfirm:
       setScreen(Screen::GymList, confirmRematchGym_ > 0 ? confirmRematchGym_ - 1 : 0);
+      return;
+    case Screen::SafariConfirm:
+      setScreen(pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()) ? Screen::Safari
+                                                                                              : Screen::Menu);
       return;
 #endif
     case Screen::PcReleaseConfirm:
@@ -5121,6 +5278,29 @@ void PokemonActivity::buildUi(UiApp::ScreenType& screen) {
   if (isListScreen()) buildList(screen);
 }
 
+void PokemonActivity::renderWildPokemon(const int contentTop, const uint16_t speciesId, const uint8_t level,
+                                        const pokemon::Gender gender, const bool shiny) {
+  char line[96];
+  pokemon::drawPokemonSpeciesArt(renderer, speciesId, true,
+                                 Rect{(renderer.getScreenWidth() - 120) / 2, contentTop + 8, 120, 90});
+  snprintf(line, sizeof(line), tr(STR_POKEMON_WILD_APPEARED), speciesName(speciesId));
+  centered(renderer, UI_12_FONT_ID, contentTop + 112, line, EpdFontFamily::BOLD);
+  snprintf(line, sizeof(line), "%s %u    %s%s", tr(STR_POKEMON_LEVEL), level, genderText(gender), shiny ? " ★" : "");
+  centered(renderer, UI_10_FONT_ID, contentTop + 148, line);
+  // "Caught before" indicator - the real Poké Ball item icon (item id 7,
+  // same sprite the Bag screen already shows for it) below the name/
+  // level/gender text, shown only if this species is already in
+  // caughtSpecies (Pokedex-owned), so the player can tell at a glance
+  // whether this encounter would be a new catch or a duplicate.
+  if (pokemon::isSpeciesMarked(snapshot_.state.caughtSpecies, speciesId)) {
+    constexpr int ballSize = 24;
+    constexpr uint8_t pokeBallItemId = 7;
+    pokemon::drawPokemonBagItemArt(
+        renderer, pokeBallItemId,
+        Rect{(renderer.getScreenWidth() - ballSize) / 2, contentTop + 184, ballSize, ballSize}, false);
+  }
+}
+
 void PokemonActivity::renderFocused() {
   const auto& metrics = UITheme::getInstance().getMetrics();
   if (screen_ == Screen::PokedexDetail) {
@@ -5234,7 +5414,11 @@ void PokemonActivity::renderFocused() {
     centered(renderer, UI_12_FONT_ID, contentTop + 6, message_, EpdFontFamily::BOLD);
     return;
   }
-  if (screen_ == Screen::RematchConfirm) {
+  if (screen_ == Screen::Safari) {
+    renderSafari(contentTop);
+    return;
+  }
+  if (screen_ == Screen::RematchConfirm || screen_ == Screen::SafariConfirm) {
     // Two lines: the question, then what it costs and what is left.
     const char* newline = strchr(message_, '\n');
     if (newline == nullptr) {
@@ -5471,26 +5655,7 @@ void PokemonActivity::renderFocused() {
   const pokemon::PendingEvent& pending = *active;
   char line[96];
   if (pending.kind == pokemon::PendingEventKind::Encounter) {
-    pokemon::drawPokemonSpeciesArt(renderer, pending.speciesId, true,
-                                   Rect{(renderer.getScreenWidth() - 120) / 2, contentTop + 8, 120, 90});
-    snprintf(line, sizeof(line), tr(STR_POKEMON_WILD_APPEARED), speciesName(pending.speciesId));
-    centered(renderer, UI_12_FONT_ID, contentTop + 112, line, EpdFontFamily::BOLD);
-    snprintf(line, sizeof(line), "%s %u    %s%s", tr(STR_POKEMON_LEVEL), pending.level, genderText(pending.gender),
-             pending.isShiny ? " ★" : "");
-    centered(renderer, UI_10_FONT_ID, contentTop + 148, line);
-    // "Caught before" indicator - the real Poké Ball item icon (item id 7,
-    // same sprite the Bag screen already shows for it) below the name/
-    // level/gender text, shown only if this species is already in
-    // caughtSpecies (Pokedex-owned), so the player can tell at a glance
-    // whether this encounter would be a new catch or a duplicate.
-    if (pokemon::isSpeciesMarked(snapshot_.state.caughtSpecies, pending.speciesId)) {
-      constexpr int ballSize = 24;
-      constexpr uint8_t pokeBallItemId = 7;
-      pokemon::drawPokemonBagItemArt(renderer, pokeBallItemId,
-                                     Rect{(renderer.getScreenWidth() - ballSize) / 2, contentTop + 184, ballSize,
-                                          ballSize},
-                                     false);
-    }
+    renderWildPokemon(contentTop, pending.speciesId, pending.level, pending.gender, pending.isShiny);
   } else if (pending.kind == pokemon::PendingEventKind::Item) {
     pokemon::drawPokemonItemArt(renderer, pending.item, true,
                                 Rect{(renderer.getScreenWidth() - 120) / 2, contentTop + 8, 120, 90}, false);
@@ -5621,6 +5786,7 @@ void PokemonActivity::renderMenuGrid() {
 #if defined(CROSSINK_POKEMON_EXTRAS)
   const int tradeIndex = menuTradeIndex();
   const int rivalIndex = menuRivalIndex();
+  const int safariIndex = menuSafariIndex();
 #endif
   for (int index = 0; index < count; ++index) {
 #if defined(CROSSINK_POKEMON_EXTRAS)
@@ -5630,6 +5796,10 @@ void PokemonActivity::renderMenuGrid() {
     }
     if (index == rivalIndex) {
       drawRivalButton(buttonGridCellRect(index), index == selected_);
+      continue;
+    }
+    if (index == safariIndex) {
+      drawGridButton(buttonGridCellRect(index), index == selected_, tr(STR_POKEMON_SAFARI_ZONE));
       continue;
     }
     if (menuShowsQuests() && index == MENU_QUESTS_INDEX) {
@@ -6262,6 +6432,7 @@ void PokemonActivity::renderChoiceButtons() {
 #if defined(CROSSINK_POKEMON_EXTRAS)
       case Screen::RematchConfirm:
       case Screen::TradeConfirm:
+      case Screen::SafariConfirm:
 #endif
         label = index == 0 ? tr(STR_YES) : tr(STR_NO);
         break;
@@ -6280,6 +6451,12 @@ void PokemonActivity::renderChoiceButtons() {
       case Screen::Tower:
         towerRowLabel(index, combined, sizeof(combined));
         label = combined;
+        break;
+      case Screen::Safari:
+        label = index == 0   ? tr(STR_POKEMON_SAFARI_BALL)
+                : index == 1 ? tr(STR_POKEMON_SAFARI_BAIT)
+                : index == 2 ? tr(STR_POKEMON_SAFARI_ROCK)
+                             : tr(STR_POKEMON_SAFARI_LEAVE);
         break;
 #endif
       case Screen::Settings:
@@ -7114,6 +7291,8 @@ void PokemonActivity::renderHeaderAndHints() {
     title = tr(STR_POKEMON_QUESTS);
   else if (screen_ == Screen::Tower)
     title = tr(STR_POKEMON_BATTLE_TOWER);
+  else if (screen_ == Screen::Safari || screen_ == Screen::SafariConfirm)
+    title = tr(STR_POKEMON_SAFARI_ZONE);
   else if (screen_ == Screen::RematchConfirm)
     title = tr(STR_POKEMON_GYM_BATTLE);
   else if (screen_ == Screen::Trade || screen_ == Screen::TradeConfirm)

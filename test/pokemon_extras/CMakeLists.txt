@@ -223,3 +223,27 @@ target_include_directories(PokemonExtrasTradeTest PRIVATE
 target_compile_definitions(PokemonExtrasTradeTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
 target_link_libraries(PokemonExtrasTradeTest PRIVATE crosspoint_test_common)
 add_test(NAME PokemonExtrasTradeTest COMMAND PokemonExtrasTradeTest)
+
+# Safari Zone (14-safari-zone.md): the book boss sources plus the shared catch append.
+add_executable(PokemonExtrasSafariTest
+  PokemonExtrasSafariTest.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtras.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasBoss.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasEggs.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasKindle.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasQuests.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasRules.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasSafari.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonTypes.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonSpecies.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonItemData.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonGame.cpp
+)
+add_dependencies(PokemonExtrasSafariTest PokemonGameTest)
+target_include_directories(PokemonExtrasSafariTest PRIVATE
+  "${REPO_ROOT}/lib/Pokemon"
+  "${POKEMON_EXTRAS_RULES_GENERATED_DIR}"
+)
+target_compile_definitions(PokemonExtrasSafariTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
+target_link_libraries(PokemonExtrasSafariTest PRIVATE crosspoint_test_common)
+add_test(NAME PokemonExtrasSafariTest COMMAND PokemonExtrasSafariTest)

@@ -23,7 +23,7 @@ Extras writes exactly one new pair: `pokemon-extras-a.bin` / `pokemon-extras-b.b
   files: `PendingEventKind`, `Origin`, `RecordFlag`, `DashboardNotice`, `EvolutionItem`,
   `SLEEP_SCREEN_MODE`, or any `settings.json` / `state.json` key. Upstream firmware may reject or
   misread a value it does not know. New kinds of state go in the extras file.
-- **R3. Mutate the main save only through existing `PokemonService` operations.** A hatched egg is
+- **R3. Mutate the main save only through existing `PokemonService` operations.** A hatched egg or a Safari catch is
   appended exactly like a catch (`Origin::Caught`). Bonus XP goes through `awardFixedXp`. A boss is
   an ordinary `PendingEventKind::Encounter`. Items go through the existing bag grant. If a feature
   seems to need a new kind of main-save write, stop and ask.
