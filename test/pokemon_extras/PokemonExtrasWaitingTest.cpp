@@ -1,5 +1,6 @@
 #include <cstdio>
 
+#include "PokemonExtrasAwards.h"
 #include "PokemonExtrasQuests.h"
 #include "PokemonExtrasWaiting.h"
 
@@ -64,12 +65,13 @@ void nothingWaiting() {
 }
 
 void wordsComeMostUrgentFirst() {
-  WaitingSet set = static_cast<WaitingSet>(
-      waitingInSave(everyPromptPending()) | waitingInExtras(eggReadyAndQuestDone()) | waitingBit(Waiting::Award) |
-      waitingBit(Waiting::Trade) | waitingInExtras(ticketWaiting()) | waitingBit(Waiting::Rival));
-  const Waiting expected[] = {Waiting::EggReady,     Waiting::QuestReward, Waiting::Trainer, Waiting::NewPokemon,
-                              Waiting::Evolution,    Waiting::NewMove,     Waiting::Award,   Waiting::Trade,
-                              Waiting::SafariTicket, Waiting::Rival};
+  WaitingSet set = static_cast<WaitingSet>(waitingInSave(everyPromptPending()) |
+                                           waitingInExtras(eggReadyAndQuestDone()) | waitingBit(Waiting::Award) |
+                                           waitingBit(Waiting::Trade) | waitingInExtras(ticketWaiting()) |
+                                           waitingBit(Waiting::Rival) | waitingBit(Waiting::AwardNoRoom));
+  const Waiting expected[] = {Waiting::EggReady,     Waiting::QuestReward, Waiting::Trainer,    Waiting::NewPokemon,
+                              Waiting::Evolution,    Waiting::NewMove,     Waiting::Award,      Waiting::Trade,
+                              Waiting::SafariTicket, Waiting::Rival,       Waiting::AwardNoRoom};
   static_assert(sizeof(expected) / sizeof(expected[0]) == static_cast<size_t>(Waiting::Count));
   // Each word shows only once everything above it is dealt with.
   for (const Waiting waiting : expected) {
@@ -77,6 +79,32 @@ void wordsComeMostUrgentFirst() {
     set = static_cast<WaitingSet>(set & ~waitingBit(waiting));
   }
   CHECK(mostUrgentWaiting(set) == Waiting::Count);
+}
+
+// A full bag keeps a reward waiting for as long as the player keeps the items,
+// so it must not hide the words that want an answer (or the ones that keep).
+void aRewardWaitingForBagRoomHidesNothing() {
+  PokemonState main{};
+  main.lifetimeMinutes = 10 * 60;  // the 10-hour award: an Ultra Ball
+  main.bagCounts[9 - pokemon::EVOLUTION_ITEM_COUNT - 1U] = 255;
+  ExtrasState state{};
+  // Not named in a message yet: opening the game has something to show.
+  CHECK(waitingForAwards(state, main) == waitingBit(Waiting::Award));
+  CHECK(earnAwards(state, main, 0));
+  CHECK(takeAwards(state, main).waiting != 0);
+
+  const WaitingSet award = waitingForAwards(state, main);
+  CHECK(award == waitingBit(Waiting::AwardNoRoom));
+  CHECK(mostUrgentWaiting(award) == Waiting::AwardNoRoom);
+  CHECK(mostUrgentWaiting(award | waitingBit(Waiting::Trade)) == Waiting::Trade);
+  CHECK(mostUrgentWaiting(award | waitingBit(Waiting::SafariTicket)) == Waiting::SafariTicket);
+  CHECK(mostUrgentWaiting(award | waitingBit(Waiting::Rival)) == Waiting::Rival);
+
+  // Room again: back above the trade, until the game is opened.
+  main.bagCounts[9 - pokemon::EVOLUTION_ITEM_COUNT - 1U] = 254;
+  CHECK(mostUrgentWaiting(waitingForAwards(state, main) | waitingBit(Waiting::Trade)) == Waiting::Award);
+  CHECK(takeAwards(state, main).itemCount == 1);
+  CHECK(waitingForAwards(state, main) == 0);
 }
 
 void switchedOffFeaturesSayNothing() {
@@ -97,6 +125,7 @@ void switchedOffFeaturesSayNothing() {
 int main() {
   nothingWaiting();
   wordsComeMostUrgentFirst();
+  aRewardWaitingForBagRoomHidesNothing();
   switchedOffFeaturesSayNothing();
   if (failures == 0) std::printf("PokemonExtrasWaitingTest: all checks passed\n");
   return failures == 0 ? 0 : 1;

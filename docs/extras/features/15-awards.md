@@ -42,7 +42,8 @@ keep their own odds.
   "Items received".
 - **Full bag**: an item whose count is at 255 waits. It is given, with a new message, the next time there
   is room.
-- **Home** says Award while a reward waits, just below New move.
+- **Home** says Award while a reward waits, just below New move. Once a message has named an item the bag
+  cannot take, the word drops to the bottom of the list, so it hides no trade, ticket or rival.
 - Switch: **Pokémon > Settings > Extras > Awards**, on by default. Off gives the normal 1 in 64, hides the
   line and the word, and records and gives nothing. Awards already received are kept.
 

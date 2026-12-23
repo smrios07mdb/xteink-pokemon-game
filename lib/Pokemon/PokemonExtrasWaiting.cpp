@@ -2,6 +2,7 @@
 
 #include "PokemonExtrasWaiting.h"
 
+#include "PokemonExtrasAwards.h"
 #include "PokemonExtrasEggs.h"
 #include "PokemonExtrasQuests.h"
 
@@ -39,6 +40,18 @@ WaitingSet waitingInExtras(const ExtrasState& state) {
   if (questRewardsReadyMask(state) != 0) set |= waitingBit(Waiting::QuestReward);
   if (isFeatureEnabled(state, Feature::Safari) && state.safariTickets > 0) set |= waitingBit(Waiting::SafariTicket);
   return set;
+}
+
+WaitingSet waitingForAwards(const ExtrasState& state, const PokemonState& mainState) {
+  switch (awardWaiting(state, mainState)) {
+    case AwardWait::Ready:
+      return waitingBit(Waiting::Award);
+    case AwardWait::NeedsRoom:
+      return waitingBit(Waiting::AwardNoRoom);
+    case AwardWait::None:
+      break;
+  }
+  return 0;
 }
 
 Waiting mostUrgentWaiting(const WaitingSet set) {

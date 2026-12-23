@@ -1626,10 +1626,10 @@ void runAwardOperations() {
     CHECK(service.loadSnapshot(current) == ServiceStatus::Ok);
     return current.state;
   };
-  const auto homeSaysAward = [&] {
+  const auto homeSaysAward = [&](const extras::Waiting rank = extras::Waiting::Award) {
     pokemon::PokemonDashboardSnapshot home{};
     CHECK(service.loadDashboardSnapshot(home) == ServiceStatus::Ok);
-    return (home.waiting & extras::waitingBit(extras::Waiting::Award)) != 0;
+    return (home.waiting & extras::waitingBit(rank)) != 0;
   };
   const auto bagCount = [](const pokemon::PokemonState& state, const uint8_t itemId) {
     return state.bagCounts[itemId - pokemon::EVOLUTION_ITEM_COUNT - 1U];
@@ -1707,7 +1707,8 @@ void runAwardOperations() {
     CHECK(service.takeExtrasAwards(delivery));
     const uint16_t candyAwards = extras::awardBit(extras::Award::Book1) | extras::awardBit(extras::Award::RivalLast);
     CHECK(delivery.waiting == candyAwards && delivery.itemCount == 7);
-    CHECK(homeSaysAward());
+    // Only bag room is missing now, so the word drops to the lowest rank.
+    CHECK(homeSaysAward(extras::Waiting::AwardNoRoom) && !homeSaysAward());
     CHECK(!service.takeExtrasAwards(delivery));
     state = stateNow();
     state.bagCounts[candy - pokemon::EVOLUTION_ITEM_COUNT - 1U] = 0;
@@ -1715,7 +1716,7 @@ void runAwardOperations() {
     CHECK(service.takeExtrasAwards(delivery));
     CHECK(delivery.listed == candyAwards && delivery.itemCount == 2);
     CHECK(bagCount(stateNow(), candy) == 2);
-    CHECK(!homeSaysAward());
+    CHECK(!homeSaysAward() && !homeSaysAward(extras::Waiting::AwardNoRoom));
     checkMainSave();
   }
 

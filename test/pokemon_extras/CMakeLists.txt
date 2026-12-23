@@ -73,6 +73,7 @@ add_test(NAME PokemonExtrasEggsTest COMMAND PokemonExtrasEggsTest)
 add_executable(PokemonExtrasWaitingTest
   PokemonExtrasWaitingTest.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtras.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasAwards.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasEggs.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasQuests.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasWaiting.cpp
@@ -86,7 +87,7 @@ target_include_directories(PokemonExtrasWaitingTest PRIVATE
   "${REPO_ROOT}/lib/Pokemon"
   "${POKEMON_EXTRAS_RULES_GENERATED_DIR}"
 )
-target_compile_definitions(PokemonExtrasWaitingTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
+target_compile_definitions(PokemonExtrasWaitingTest PRIVATE CROSSINK_ENABLE_POKEMON=1 CROSSINK_POKEMON_EXTRAS=1)
 target_link_libraries(PokemonExtrasWaitingTest PRIVATE crosspoint_test_common)
 add_test(NAME PokemonExtrasWaitingTest COMMAND PokemonExtrasWaitingTest)
 

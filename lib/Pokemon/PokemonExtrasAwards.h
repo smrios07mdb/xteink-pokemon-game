@@ -66,9 +66,14 @@ uint8_t awardTally(uint16_t mask);
 // with Awards off.
 bool earnAwards(ExtrasState& state, const PokemonState& mainState, uint32_t booksRead);
 
-// True while an earned award's reward has not been handed over. Home's word.
+// Whether an earned award's reward is still to be handed over, for Home's word.
+enum class AwardWait : uint8_t {
+  None,
+  Ready,      // opening the game names or gives something
+  NeedsRoom,  // only items the bag cannot take, already named in a message
+};
 // `booksRead` is not needed: book awards are recorded as books are finished.
-bool awardWaiting(const ExtrasState& state, const PokemonState& mainState);
+AwardWait awardWaiting(const ExtrasState& state, const PokemonState& mainState);
 
 // What takeAwards() hands over now.
 struct AwardDelivery {

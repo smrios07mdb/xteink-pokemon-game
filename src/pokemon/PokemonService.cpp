@@ -324,9 +324,7 @@ ServiceStatus PokemonService::loadDashboardSnapshot(PokemonDashboardSnapshot& ou
   if (extrasRivalPoint(state) != 0) output.waiting |= extras::waitingBit(extras::Waiting::Rival);
   // From memory and the save: Home reads no reading stats for this.
   PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
-  if (!extrasStore.readOnly() && extras::awardWaiting(extrasStore.state(), state)) {
-    output.waiting |= extras::waitingBit(extras::Waiting::Award);
-  }
+  if (!extrasStore.readOnly()) output.waiting |= extras::waitingForAwards(extrasStore.state(), state);
 #endif
   return ServiceStatus::Ok;
 }

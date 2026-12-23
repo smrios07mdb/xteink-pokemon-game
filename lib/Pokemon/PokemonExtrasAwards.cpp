@@ -43,6 +43,10 @@ constexpr uint16_t GYM_BADGE_MASK = 0x00FFU;  // battleProgress bits 0-7: the 8 
 
 bool awardsOn(const ExtrasState& state) { return isFeatureEnabled(state, Feature::Awards); }
 
+uint8_t bagCountOf(const PokemonState& mainState, const uint8_t itemId) {
+  return mainState.bagCounts[itemId - EVOLUTION_ITEM_COUNT - 1U];
+}
+
 }  // namespace
 
 AwardGoal awardGoal(const Award award, const ExtrasState& state, const PokemonState& mainState,
@@ -114,8 +118,18 @@ bool earnAwards(ExtrasState& state, const PokemonState& mainState, const uint32_
   return true;
 }
 
-bool awardWaiting(const ExtrasState& state, const PokemonState& mainState) {
-  return awardsOn(state) && (earnedAwards(state, mainState, 0) & ~state.awardsGiven) != 0;
+AwardWait awardWaiting(const ExtrasState& state, const PokemonState& mainState) {
+  if (!awardsOn(state)) return AwardWait::None;
+  const uint16_t earned = earnedAwards(state, mainState, 0);
+  const auto pending = static_cast<uint16_t>(earned & ~state.awardsGiven);
+  if (pending == 0) return AwardWait::None;
+  if ((earned & ~state.awardsTold) != 0) return AwardWait::Ready;
+  for (uint8_t index = 0; index < AWARD_COUNT; ++index) {
+    if ((pending & awardBit(static_cast<Award>(index))) == 0) continue;
+    const uint8_t itemId = RULES[index].itemId;
+    if (itemId == 0 || bagCountOf(mainState, itemId) < UINT8_MAX) return AwardWait::Ready;
+  }
+  return AwardWait::NeedsRoom;
 }
 
 AwardDelivery takeAwards(ExtrasState& state, const PokemonState& mainState) {
@@ -129,7 +143,7 @@ AwardDelivery takeAwards(ExtrasState& state, const PokemonState& mainState) {
     if (itemId != 0) {
       // Room for this one on top of the same item from earlier awards in this batch.
       const auto pending = std::count(delivery.itemIds.begin(), delivery.itemIds.begin() + delivery.itemCount, itemId);
-      if (mainState.bagCounts[itemId - EVOLUTION_ITEM_COUNT - 1U] + pending >= UINT8_MAX) {
+      if (bagCountOf(mainState, itemId) + pending >= UINT8_MAX) {
         delivery.waiting = static_cast<uint16_t>(delivery.waiting | bit);
         continue;
       }

@@ -6,9 +6,9 @@
 //
 // Adding a word:
 //   1. Add it to Waiting at its rank: the first one is the most urgent.
-//   2. Set its bit in waitingInSave() or waitingInExtras(), or, when it needs
-//      both files, where PokemonService fills PokemonDashboardSnapshot (Trade,
-//      Rival, Award).
+//   2. Set its bit in waitingInSave(), waitingInExtras() or waitingForAwards(),
+//      or, when it needs both files, where PokemonService fills
+//      PokemonDashboardSnapshot (Trade, Rival).
 //   3. Give it a label in waitingLabel() (PokemonHomeAccessory.cpp).
 //
 // The .cpp compiles to nothing unless CROSSINK_POKEMON_EXTRAS is defined
@@ -28,11 +28,12 @@ enum class Waiting : uint8_t {
   NewPokemon,
   Evolution,
   NewMove,
-  Award,  // cleared by opening the game, so it goes above the ones that keep
-  Trade,  // waits until answered, like the rival
+  Award,         // opening the game hands it over, so it goes above the ones that keep
+  Trade,         // waits until answered, like the rival
   SafariTicket,  // keeps, so below everything that wants an answer
-  Rival,  // last: he waits until beaten, so he must not hide the others
-  Count,  // also "nothing is waiting"
+  Rival,         // he waits until beaten, so he must not hide the others
+  AwardNoRoom,   // last: only using up an item clears it. Home's word is "Award"
+  Count,         // also "nothing is waiting"
 };
 
 // One bit per Waiting.
@@ -47,6 +48,9 @@ constexpr WaitingSet waitingBit(const Waiting waiting) {
 WaitingSet waitingInSave(const PokemonState& state);
 // A ready egg, an unclaimed quest reward and a Safari ticket, unless that feature is off.
 WaitingSet waitingInExtras(const ExtrasState& state);
+// Award while opening the game would hand something over, AwardNoRoom when
+// every reward left is an item the bag cannot take, else empty.
+WaitingSet waitingForAwards(const ExtrasState& state, const PokemonState& mainState);
 // Waiting::Count when the set is empty.
 Waiting mostUrgentWaiting(WaitingSet set);
 

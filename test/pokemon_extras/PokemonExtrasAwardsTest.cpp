@@ -124,7 +124,7 @@ void eachItemIsGivenOnlyOnce() {
     CHECK(!earnAwards(extrasState, entry.at, entry.booksAt));
     const AwardDelivery second = takeAwards(extrasState, entry.at);
     CHECK(second.listed == 0 && second.itemCount == 0 && second.waiting == 0);
-    CHECK(!awardWaiting(extrasState, entry.at));
+    CHECK(awardWaiting(extrasState, entry.at) == AwardWait::None);
   }
 }
 
@@ -160,7 +160,7 @@ void milestonesAlreadyPassedComeInOneDelivery() {
   old.battleProgress = 0x1FFF;
   ExtrasState extrasState{};
   extrasState.rivalPointWon = RIVAL_POINT_COUNT;
-  CHECK(awardWaiting(extrasState, old));
+  CHECK(awardWaiting(extrasState, old) == AwardWait::Ready);
   CHECK(earnAwards(extrasState, old, 30));
   const AwardDelivery delivery = takeAwards(extrasState, old);
   CHECK(delivery.listed == AWARD_MASK && delivery.itemCount == 9 && delivery.waiting == 0);
@@ -175,20 +175,23 @@ void aFullBagMakesTheItemWait() {
   count = 255;
   ExtrasState extrasState{};
   CHECK(earnAwards(extrasState, main, 0));
+  // Not named yet: opening the game still has something to show.
+  CHECK(awardWaiting(extrasState, main) == AwardWait::Ready);
   const AwardDelivery first = takeAwards(extrasState, main);
   // Told once, not given, so Home keeps the word.
   CHECK(first.listed == awardBit(Award::Read10Hours));
   CHECK(first.waiting == awardBit(Award::Read10Hours) && first.itemCount == 0);
   CHECK(validateExtrasState(extrasState));
-  CHECK(awardWaiting(extrasState, main));
+  CHECK(awardWaiting(extrasState, main) == AwardWait::NeedsRoom);
   // Still full: no second message.
   const AwardDelivery still = takeAwards(extrasState, main);
   CHECK(still.listed == 0 && still.itemCount == 0 && still.waiting != 0);
   // Room again: given once, and named again.
   count = 254;
+  CHECK(awardWaiting(extrasState, main) == AwardWait::Ready);
   const AwardDelivery later = takeAwards(extrasState, main);
   CHECK(later.listed == awardBit(Award::Read10Hours) && later.itemCount == 1 && later.itemIds[0] == item);
-  CHECK(!awardWaiting(extrasState, main));
+  CHECK(awardWaiting(extrasState, main) == AwardWait::None);
   CHECK(takeAwards(extrasState, main).itemCount == 0);
 }
 
@@ -228,7 +231,7 @@ void awardsOffDoesNothing() {
   setFeatureEnabled(off, Feature::Awards, false);
   const ExtrasState before = off;
   CHECK(!earnAwards(off, old, 30));
-  CHECK(!awardWaiting(off, old));
+  CHECK(awardWaiting(off, old) == AwardWait::None);
   const AwardDelivery delivery = takeAwards(off, old);
   CHECK(delivery.listed == 0 && delivery.itemCount == 0);
   CHECK(off == before);
