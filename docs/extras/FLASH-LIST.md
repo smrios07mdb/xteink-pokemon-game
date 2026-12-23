@@ -1,7 +1,17 @@
 # Flash list
 
-File: `extras-quick-1d4f4380.bin`, everything merged up to commit `1d4f4380`. On the Mac it is in
-`~/.ao/data/artifacts/pokemon-14/`. Its SHA-256 is in [PROGRESS.md](PROGRESS.md).
+GitHub builds the firmware after every merge into `extras`. No Mac build is needed.
+
+## Get the file
+
+1. Sign in to GitHub and open the repo's
+   [Extras checks runs on `extras`](https://github.com/smrios07mdb/xteink-pokemon-game/actions/workflows/extras-checks.yml?query=branch%3Aextras+event%3Apush).
+2. Open the newest run with a green check. Its summary shows the size, bytes free and SHA-256.
+3. Under **Artifacts**, download `extras-<commit>` and unzip it. GitHub keeps it for 90 days.
+4. In Terminal, go to the unzipped folder and run `shasum -a 256 -c firmware-x4-pro.bin.sha256`.
+   Go on only if it prints `firmware-x4-pro.bin: OK`.
+5. Rename `firmware-x4-pro.bin` to `extras-<commit>.bin`, so the card shows which build it is.
+   Keep a copy on the Mac: you need it to go back after the 90 days.
 
 ## 1. Back up
 
@@ -12,11 +22,11 @@ File: `extras-quick-1d4f4380.bin`, everything merged up to commit `1d4f4380`. On
 
 ## 2. Flash
 
-1. Copy `extras-quick-1d4f4380.bin` to the card's top folder. Keep the older `.bin` files there.
+1. Copy `extras-<commit>.bin` to the card's top folder. Keep the older `.bin` files there.
 2. Eject the card on the Mac.
-3. Open **Settings > System > SD Card Firmware Update** and pick `extras-quick-1d4f4380.bin`.
+3. Open **Settings > System > SD Card Firmware Update** and pick `extras-<commit>.bin`.
 4. Check the name, confirm, and do not power off.
-5. After the restart, About shows `2.1.0-dev+extras` and commit `1d4f43809`.
+5. After the restart, About shows `2.1.0-dev+extras` and the same commit as the file name.
 
 ## 3. What to try
 
@@ -40,7 +50,8 @@ Switches are in **Pokémon > Settings > Extras**. All start on, except Party sle
 
 - Use **SD Card Firmware Update** again and pick the file you flashed before this one. Its name
   should carry the commit you wrote down.
-- If it is not on the card, copy one from the Mac. The M4 extras build is
+- If it is not on the card, copy one from the Mac. The last build made on the Mac is
+  `~/.ao/data/artifacts/pokemon-14/extras-quick-1d4f4380.bin`. The M4 extras build is
   `~/x4pro-backups/x4pro-20261116-155059/m4-extras-1203dca4.bin`. Upstream's is
   `~/x4pro-backups/x4pro-20261113-213217/xteink-pokemon-x4-pro-firmware-v2.1.0.bin`.
 - The earlier extras build will not overwrite the newer extras file. It runs on default switches and
