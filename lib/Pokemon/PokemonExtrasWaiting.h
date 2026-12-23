@@ -7,7 +7,8 @@
 // Adding a word:
 //   1. Add it to Waiting at its rank: the first one is the most urgent.
 //   2. Set its bit in waitingInSave() or waitingInExtras(), or, when it needs
-//      both files, where PokemonService fills PokemonDashboardSnapshot (Trade, Rival).
+//      both files, where PokemonService fills PokemonDashboardSnapshot (Trade,
+//      Rival, Award).
 //   3. Give it a label in waitingLabel() (PokemonHomeAccessory.cpp).
 //
 // The .cpp compiles to nothing unless CROSSINK_POKEMON_EXTRAS is defined
@@ -27,6 +28,7 @@ enum class Waiting : uint8_t {
   NewPokemon,
   Evolution,
   NewMove,
+  Award,  // cleared by opening the game, so it goes above the ones that keep
   Trade,  // waits until answered, like the rival
   SafariTicket,  // keeps, so below everything that wants an answer
   Rival,  // last: he waits until beaten, so he must not hide the others

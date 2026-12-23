@@ -33,6 +33,7 @@ set(POKEMON_EXTRAS_COMPAT_SOURCES
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasRival.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasTrade.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasSafari.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasAwards.cpp
   ${REPO_ROOT}/src/pokemon/PokemonStore.cpp
   ${REPO_ROOT}/src/pokemon/PokemonBattleStore.cpp
   ${REPO_ROOT}/src/pokemon/PokemonIvEvStore.cpp

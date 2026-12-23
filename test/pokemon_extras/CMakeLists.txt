@@ -228,6 +228,7 @@ add_test(NAME PokemonExtrasTradeTest COMMAND PokemonExtrasTradeTest)
 add_executable(PokemonExtrasSafariTest
   PokemonExtrasSafariTest.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtras.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasAwards.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasBoss.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasEggs.cpp
   ${REPO_ROOT}/lib/Pokemon/PokemonExtrasKindle.cpp
@@ -247,3 +248,20 @@ target_include_directories(PokemonExtrasSafariTest PRIVATE
 target_compile_definitions(PokemonExtrasSafariTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
 target_link_libraries(PokemonExtrasSafariTest PRIVATE crosspoint_test_common)
 add_test(NAME PokemonExtrasSafariTest COMMAND PokemonExtrasSafariTest)
+
+# Trainer Card awards (15-awards.md): goals, one-time items and shiny odds.
+add_executable(PokemonExtrasAwardsTest
+  PokemonExtrasAwardsTest.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtras.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasAwards.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonTypes.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonSpecies.cpp
+)
+add_dependencies(PokemonExtrasAwardsTest PokemonGameTest)
+target_include_directories(PokemonExtrasAwardsTest PRIVATE
+  "${REPO_ROOT}/lib/Pokemon"
+  "${POKEMON_EXTRAS_RULES_GENERATED_DIR}"
+)
+target_compile_definitions(PokemonExtrasAwardsTest PRIVATE CROSSINK_ENABLE_POKEMON=1 CROSSINK_POKEMON_EXTRAS=1)
+target_link_libraries(PokemonExtrasAwardsTest PRIVATE crosspoint_test_common)
+add_test(NAME PokemonExtrasAwardsTest COMMAND PokemonExtrasAwardsTest)

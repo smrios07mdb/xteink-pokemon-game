@@ -34,9 +34,8 @@
 namespace pokemon {
 namespace {
 
-// Must stay equal to SHINY_CHANCE_DENOMINATOR in PokemonService.cpp: the
-// milestone encounter rolls shininess exactly like creditMinutes() does.
-constexpr uint32_t SHINY_CHANCE_DENOMINATOR = 64;
+// A book boss keeps the plain odds; awards only raise the wild and Safari ones.
+constexpr uint32_t BOSS_SHINY_DENOMINATOR = extras::BASE_SHINY_DENOMINATOR;
 
 using StatePtr = std::unique_ptr<extras::ExtrasState>;
 
@@ -127,7 +126,9 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
           extras::queueRareEncounter(state, levelForXp(leader.totalXp), bookProgressPercent, random_)) {
         // queueRareEncounter() appended it, so it is the last event.
         PendingEvent& encounter = state.pendingEvents[pendingEventCount(state) - 1U];
-        encounter.isShiny = random_.below(random_.context, SHINY_CHANCE_DENOMINATOR) == 0;
+        // A wild encounter like any other, so the awards' odds apply.
+        encounter.isShiny =
+            random_.below(random_.context, extras::wildShinyDenominator(extrasStore.state(), state)) == 0;
         queued = store_.commit(state);
       }
       if (!queued) LOG_ERR("PokemonService", "Failed to queue the streak milestone encounter");
@@ -583,12 +584,12 @@ bool PokemonService::deliverHeldExtrasBoss() {
   extras::BossReward reward{};
   bool queued = extras::deliverBoss(state, speciesId, levelForXp(leader.totalXp), random_, reward);
   if (queued) {
-    // Shininess as creditMinutes() rolls it, on the Encounter just queued.
+    // Shininess at the plain odds, on the Encounter just queued.
     const size_t pendingCount = pendingEventCount(state);
     for (size_t index = pendingBefore; index < pendingCount && random_.below != nullptr; ++index) {
       PendingEvent& queuedEvent = state.pendingEvents[index];
       if (queuedEvent.kind == PendingEventKind::Encounter) {
-        queuedEvent.isShiny = random_.below(random_.context, SHINY_CHANCE_DENOMINATOR) == 0;
+        queuedEvent.isShiny = random_.below(random_.context, BOSS_SHINY_DENOMINATOR) == 0;
       }
     }
     queued = store_.commit(state);
@@ -740,6 +741,73 @@ ServiceStatus PokemonService::noteExtrasRivalWin(const uint8_t point, const uint
   rewardItemId = grantExtrasTrainerItem(rewardLevel);
   applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
   return ServiceStatus::Ok;
+}
+
+// --- Awards ---------------------------------------------------------------
+
+namespace {
+// Skips the reading-stats read once every book award is already recorded.
+uint32_t booksReadIfNeeded(const extras::ExtrasState& state) {
+  constexpr uint16_t BOOK_AWARDS = extras::awardBit(extras::Award::Book1) | extras::awardBit(extras::Award::Books10) |
+                                   extras::awardBit(extras::Award::Books25);
+  return (state.awardsEarned & BOOK_AWARDS) == BOOK_AWARDS ? 0 : readExtrasBooksRead();
+}
+}  // namespace
+
+void PokemonService::noteExtrasBookAwards() {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.readOnly() || !extrasStore.isFeatureEnabled(extras::Feature::Awards)) return;
+  PokemonState mainState{};
+  if (loadReadyState(mainState) != ServiceStatus::Ok || mainState.partyRecordIds[0] == 0) return;
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return;
+  if (extras::earnAwards(*copy, mainState, booksReadIfNeeded(*copy)) && !extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to save a book award");
+  }
+}
+
+bool PokemonService::takeExtrasAwards(extras::AwardDelivery& delivery) {
+  delivery = {};
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.readOnly() || !extrasStore.isFeatureEnabled(extras::Feature::Awards)) return false;
+  PokemonState mainState{};
+  if (loadReadyState(mainState) != ServiceStatus::Ok || mainState.partyRecordIds[0] == 0) return false;
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return false;
+  extras::earnAwards(*copy, mainState, booksReadIfNeeded(*copy));
+  const extras::AwardDelivery taken = extras::takeAwards(*copy, mainState);
+  if (*copy == extrasStore.state()) return false;
+
+  // 1. Told and given, in extras. A crash after this loses an item, never
+  // gives it twice.
+  const uint16_t told = extrasStore.state().awardsTold;
+  const uint16_t given = extrasStore.state().awardsGiven;
+  if (!extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to save the awards");
+    return false;
+  }
+
+  // 2. The items, in one main-save write. Kept off the "items received" list,
+  // which would name them a second time.
+  if (taken.itemCount > 0) {
+    const auto received = mainState.receivedItems;
+    for (uint8_t index = 0; index < taken.itemCount; ++index) extras::grantQuestItem(mainState, taken.itemIds[index]);
+    mainState.receivedItems = received;
+    syncDashboardNotice(mainState);
+    if (!store_.commit(mainState)) {
+      LOG_ERR("PokemonService", "Failed to put the award items in the bag");
+      copy->awardsTold = told;
+      copy->awardsGiven = given;
+      if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to restore the awards");
+      return false;
+    }
+  }
+  delivery = taken;
+  return taken.listed != 0;
+}
+
+uint16_t PokemonService::extrasEarnedAwards(const PokemonState& mainState, const uint32_t booksRead) const {
+  return extras::earnedAwards(devicePokemonExtrasStore().state(), mainState, booksRead);
 }
 
 // --- Traders --------------------------------------------------------------

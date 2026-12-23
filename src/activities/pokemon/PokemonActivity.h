@@ -74,6 +74,7 @@ class PokemonActivity final : public Activity {
     TradeConfirm,    // Yes/No before that Pokemon is given away
     Safari,          // Menu > Safari Zone: the open visit
     SafariConfirm,   // Yes/No: use a ticket, or (visit open) leave
+    Awards,          // Trainer Card > Awards: each award, its progress and reward
 #endif
     ResetFirst,
     ResetFinal,
@@ -173,6 +174,15 @@ class PokemonActivity final : public Activity {
   // when there was nothing to show.
   bool showReceivedItems();
   void renderReceivedItems(int contentTop);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Awards (docs/extras/features/15-awards.md). showAwards() hands over any
+  // reward that is due and shows the message; false when there is none.
+  bool showAwards(Screen returnScreen);
+  void openAwards();
+  void renderAwardsMessage(int contentTop);
+  void renderTrainerCardAwards();
+  Rect trainerCardAwardsRect() const;  // drawn and tapped
+#endif
   // Sends out gym team member `member` (real team index `teamIndex`): builds
   // the combatant, sets the trainer AI's skill for this gym, and restores what
   // it had left if the trainer withdrew it earlier (gymBench_). preserveSideEffects
@@ -394,6 +404,15 @@ class PokemonActivity final : public Activity {
   // The "items received" list drawn instead of message_ while showingReceived_.
   std::array<uint8_t, pokemon::POKEMON_ITEM_ID_MAX> receivedSummary_{};
   bool showingReceived_ = false;
+  // The awards message drawn instead of message_; always false without extras.
+  bool showingAwards_ = false;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  pokemon::extras::AwardDelivery awardDelivery_{};
+  // Trainer Card and Awards screen, read when either opens: the awards earned
+  // and the reading stats' finished books.
+  uint16_t awardsEarned_ = 0;
+  uint32_t awardBooksRead_ = 0;
+#endif
 #if defined(CROSSINK_POKEMON_EXTRAS)
   char dayCareLine_[72]{};  // "Day Care: Eevee Lv 14"; empty = slot empty
   char streakLine_[72]{};   // "Streak: 6 days (+30% XP)"; empty = hidden (no clock, or Streaks off)

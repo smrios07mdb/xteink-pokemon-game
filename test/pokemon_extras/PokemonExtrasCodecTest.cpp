@@ -8,6 +8,7 @@
 #include "PokemonExtrasV2Fixture.h"
 #include "PokemonExtrasV3Fixture.h"
 #include "PokemonExtrasV4Fixture.h"
+#include "PokemonExtrasV5Fixture.h"
 
 namespace {
 
@@ -109,6 +110,9 @@ ExtrasState populatedState() {
   s.safariShiny = 1;
   s.safariMood = 3;
   s.safariPendingRecordId = 0x0B0C0D0EU;
+  s.awardsEarned = 0x0FFF;
+  s.awardsTold = 0x0ABD;
+  s.awardsGiven = 0x0235;
   return s;
 }
 
@@ -122,6 +126,8 @@ void clearVersion5Fields(ExtrasState& s) {
   s.safariPendingRecordId = 0;
 }
 
+void clearVersion6Fields(ExtrasState& s) { s.awardsEarned = s.awardsTold = s.awardsGiven = 0; }
+
 // populatedState() as a build before version 4 knew it.
 ExtrasState populatedStateBeforeTraders() {
   ExtrasState s = populatedState();
@@ -132,6 +138,7 @@ ExtrasState populatedStateBeforeTraders() {
   s.tradeOfferedGender = 0;
   s.tradePending = 0;
   clearVersion5Fields(s);
+  clearVersion6Fields(s);
   return s;
 }
 
@@ -142,12 +149,14 @@ void layoutConstantsAddUp() {
   CHECK(EXTRAS_PAYLOAD_V3_BYTES == 976);
   CHECK(EXTRAS_PAYLOAD_V4_BYTES == 990);
   CHECK(EXTRAS_PAYLOAD_V5_BYTES == 1518);
-  CHECK(EXTRAS_FILE_BYTES == 1533);
+  CHECK(EXTRAS_PAYLOAD_V6_BYTES == 1524);
+  CHECK(EXTRAS_FILE_BYTES == 1539);
   CHECK(extrasPayloadBytes(1) == 974);
   CHECK(extrasPayloadBytes(2) == 975);
   CHECK(extrasPayloadBytes(3) == 976);
   CHECK(extrasPayloadBytes(4) == 990);
-  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 1518);
+  CHECK(extrasPayloadBytes(5) == 1518);
+  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 1524);
   CHECK(extrasPayloadBytes(0) == 0 && extrasPayloadBytes(EXTRAS_STORE_VERSION + 1) == 0);
   CHECK(EXTRAS_FILE_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
 }
@@ -184,8 +193,8 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(encodeExtrasFile(state, 0x0A0B0C0DU, bytes));
   const uint8_t* b = bytes.data();
   CHECK(std::memcmp(b, "PKEX", 4) == 0);
-  CHECK(b[4] == 5);
-  CHECK(read16(b, 5) == 1518);
+  CHECK(b[4] == 6);
+  CHECK(read16(b, 5) == 1524);
   CHECK(read32(b, 7) == 0x0A0B0C0DU);
 
   const size_t p = EXTRAS_HEADER_BYTES;
@@ -241,6 +250,9 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(b[p + 1512] == 1);                       // safariShiny
   CHECK(b[p + 1513] == 3);                       // safariMood
   CHECK(read32(b, p + 1514) == 0x0B0C0D0EU);     // safariPendingRecordId
+  CHECK(read16(b, p + 1518) == 0x0FFF);       // awardsEarned (version 6)
+  CHECK(read16(b, p + 1520) == 0x0ABD);       // awardsTold
+  CHECK(read16(b, p + 1522) == 0x0235);       // awardsGiven
 }
 
 // A file the version 1 build wrote: every value and switch comes back, and the
@@ -293,9 +305,22 @@ void aVersion4FileKeepsEveryValueAndSwitch() {
   CHECK(EXTRAS_V4_FIXTURE[4] == 4);
   ExtrasState expected = populatedState();
   clearVersion5Fields(expected);
+  clearVersion6Fields(expected);
   ExtrasState decoded{};
   uint32_t sequence = 0;
   CHECK(decodeExtrasFile(EXTRAS_V4_FIXTURE, sizeof(EXTRAS_V4_FIXTURE), decoded, sequence) == DecodeStatus::Ok);
+  CHECK(decoded == expected);
+  CHECK(sequence == 7);
+}
+
+// A file the version 5 build wrote: everything comes back, no award yet.
+void aVersion5FileKeepsEveryValueAndSwitch() {
+  CHECK(EXTRAS_V5_FIXTURE[4] == 5);
+  ExtrasState expected = populatedState();
+  clearVersion6Fields(expected);
+  ExtrasState decoded{};
+  uint32_t sequence = 0;
+  CHECK(decodeExtrasFile(EXTRAS_V5_FIXTURE, sizeof(EXTRAS_V5_FIXTURE), decoded, sequence) == DecodeStatus::Ok);
   CHECK(decoded == expected);
   CHECK(sequence == 7);
 }
@@ -325,7 +350,7 @@ void unusedSwitchesAreStoredOn() {
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(state, 1, bytes));
   CHECK(bytes[EXTRAS_HEADER_BYTES] == 0x00);
-  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xF0);  // switches 8 to 11 are off; 12-15 are unused
+  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xE0);  // switches 8 to 12 are off; 13-15 are unused
 }
 
 void encodeRejectsZeroSequenceAndInvalidState() {
@@ -444,7 +469,8 @@ void aKnownVersionWithTheWrongPayloadLengthIsRejected() {
   std::vector<uint8_t> version2(EXTRAS_V2_FIXTURE, EXTRAS_V2_FIXTURE + sizeof(EXTRAS_V2_FIXTURE) - EXTRAS_CRC_BYTES);
   std::vector<uint8_t> version3(EXTRAS_V3_FIXTURE, EXTRAS_V3_FIXTURE + sizeof(EXTRAS_V3_FIXTURE) - EXTRAS_CRC_BYTES);
   std::vector<uint8_t> version4(EXTRAS_V4_FIXTURE, EXTRAS_V4_FIXTURE + sizeof(EXTRAS_V4_FIXTURE) - EXTRAS_CRC_BYTES);
-  for (std::vector<uint8_t> file : {current, version1, version2, version3, version4}) {
+  std::vector<uint8_t> version5(EXTRAS_V5_FIXTURE, EXTRAS_V5_FIXTURE + sizeof(EXTRAS_V5_FIXTURE) - EXTRAS_CRC_BYTES);
+  for (std::vector<uint8_t> file : {current, version1, version2, version3, version4, version5}) {
     write16(file.data(), 5, static_cast<uint16_t>(read16(file.data(), 5) + 2));
     file.push_back(0);
     file.push_back(0);
@@ -478,6 +504,7 @@ int main() {
   aVersion2FileKeepsEveryValueAndSwitch();
   aVersion3FileKeepsEveryValueAndSwitch();
   aVersion4FileKeepsEveryValueAndSwitch();
+  aVersion5FileKeepsEveryValueAndSwitch();
   everyVersion1SwitchByteIsKept();
   unusedSwitchesAreStoredOn();
   encodeRejectsZeroSequenceAndInvalidState();

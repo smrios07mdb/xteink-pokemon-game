@@ -322,6 +322,11 @@ ServiceStatus PokemonService::loadDashboardSnapshot(PokemonDashboardSnapshot& ou
   extras::TradeOffer trade{};
   if (peekExtrasTrade(state, trade) == ServiceStatus::Ok) output.waiting |= extras::waitingBit(extras::Waiting::Trade);
   if (extrasRivalPoint(state) != 0) output.waiting |= extras::waitingBit(extras::Waiting::Rival);
+  // From memory and the save: Home reads no reading stats for this.
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (!extrasStore.readOnly() && extras::awardWaiting(extrasStore.state(), state)) {
+    output.waiting |= extras::waitingBit(extras::Waiting::Award);
+  }
 #endif
   return ServiceStatus::Ok;
 }
@@ -1696,11 +1701,17 @@ bool PokemonService::creditMinutes(const uint16_t minutes, const uint8_t bookPro
   // Every Encounter this call queued (not just "the last event"): generatedEvent only keeps the LAST kind, so an
   // Encounter followed by an Evolution in the same call used to miss its shiny roll.
   if (random_.below != nullptr) {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    // The Pokedex awards raise the odds (docs/extras/features/15-awards.md).
+    const uint32_t shinyDenominator = extras::wildShinyDenominator(devicePokemonExtrasStore().state(), state);
+#else
+    constexpr uint32_t shinyDenominator = SHINY_CHANCE_DENOMINATOR;
+#endif
     const size_t pendingCount = pendingEventCount(state);
     for (size_t index = pendingBefore; index < pendingCount; ++index) {
       PendingEvent& queued = state.pendingEvents[index];
       if (queued.kind == PendingEventKind::Encounter) {
-        queued.isShiny = random_.below(random_.context, SHINY_CHANCE_DENOMINATOR) == 0;
+        queued.isShiny = random_.below(random_.context, shinyDenominator) == 0;
       }
     }
   }

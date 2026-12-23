@@ -162,6 +162,13 @@ void visitV5(IO& io, State& s) {
   io.u32(s.safariPendingRecordId);
 }
 
+template <typename IO, typename State>
+void visitV6(IO& io, State& s) {
+  io.u16(s.awardsEarned);
+  io.u16(s.awardsTold);
+  io.u16(s.awardsGiven);
+}
+
 // Every version's fields, oldest first, up to `version`.
 template <typename IO, typename State>
 void visitFields(IO& io, State& s, const uint8_t version) {
@@ -170,6 +177,7 @@ void visitFields(IO& io, State& s, const uint8_t version) {
   if (version >= 3) visitV3(io, s);
   if (version >= 4) visitV4(io, s);
   if (version >= 5) visitV5(io, s);
+  if (version >= 6) visitV6(io, s);
 }
 
 }  // namespace

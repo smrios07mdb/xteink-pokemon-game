@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 
+#include "PokemonExtrasAwards.h"
 #include "PokemonExtrasEggs.h"
 #include "PokemonExtrasRules.h"
 #include "PokemonSpecies.h"
@@ -12,7 +13,6 @@
 namespace pokemon::extras {
 namespace {
 
-constexpr uint32_t SHINY_DENOMINATOR = 64;       // as every other wild Pokemon
 constexpr uint8_t EVERY_STAGE_PROGRESS = 100;    // no book gate on evolved Pokemon
 // By mood, calmest first.
 constexpr std::array<uint16_t, SAFARI_MOOD_MAX + 1U> CATCH_PERCENT{35, 60, 100, 200, 300};
@@ -44,7 +44,7 @@ bool drawSafariPokemon(ExtrasState& state, const uint8_t number, const PokemonSt
   state.safariSpeciesId = speciesId;
   state.safariLevel = std::clamp<uint8_t>(level, 2, 100);
   state.safariGender = static_cast<uint8_t>(gender);
-  state.safariShiny = random.below(random.context, SHINY_DENOMINATOR) == 0 ? 1 : 0;
+  state.safariShiny = random.below(random.context, wildShinyDenominator(state, mainState)) == 0 ? 1 : 0;
   state.safariMood = SAFARI_MOOD_START;
   state.safariPendingRecordId = 0;
   return true;

@@ -25,10 +25,12 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "PokemonExtras.h"
+#include "PokemonExtrasAwards.h"
 #include "PokemonExtrasBoss.h"
 #include "PokemonExtrasEggs.h"
 #include "PokemonExtrasKindle.h"
@@ -1586,6 +1588,143 @@ void runSafariOperations() {
               static_cast<unsigned>(caught.speciesId), static_cast<unsigned>(caught.caughtLevel));
 }
 
+// Every upperExclusive asked for, so a test can see which shiny odds were used.
+std::set<uint32_t> awardDraws;
+uint32_t awardRandom(void*, const uint32_t upperExclusive) {
+  awardDraws.insert(upperExclusive);
+  return 0;
+}
+uint32_t booksRead = 0;
+uint32_t testBooksRead() { return booksRead; }
+
+// Awards (docs/extras/features/15-awards.md): all 12 earned through the service,
+// each item once, a full bag waiting, and the odds creditMinutes() rolls.
+void runAwardOperations() {
+  using pokemon::ServiceStatus;
+  using pokemon::extras::Feature;
+  namespace extras = pokemon::extras;
+
+  const auto saved = snapshotUpstreamFiles();
+  pokemon::PokemonExtrasStore& extrasStore = pokemon::devicePokemonExtrasStore();
+  extrasStore.load();
+  for (uint8_t index = 0; index < extras::FEATURE_COUNT; ++index) {
+    CHECK(extrasStore.setFeatureEnabled(static_cast<Feature>(index), false));
+  }
+  CHECK(extrasStore.resetProgress());
+  pokemon::setExtrasBooksReadSource(testBooksRead);
+
+  pokemon::PokemonStore store;
+  pokemon::PokemonBattleStore battleStore;
+  pokemon::PokemonIvEvStore ivEvStore;
+  pokemon::PokemonHallOfFameStore hallOfFameStore;
+  pokemon::PokemonService service(store, battleStore, ivEvStore, hallOfFameStore, {nullptr, awardRandom});
+  pokemon::PokemonSnapshot snapshot{};
+  CHECK(service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+  if (snapshot.partyCount == 0) return;
+  const auto stateNow = [&] {
+    pokemon::PokemonSnapshot current{};
+    CHECK(service.loadSnapshot(current) == ServiceStatus::Ok);
+    return current.state;
+  };
+  const auto homeSaysAward = [&] {
+    pokemon::PokemonDashboardSnapshot home{};
+    CHECK(service.loadDashboardSnapshot(home) == ServiceStatus::Ok);
+    return (home.waiting & extras::waitingBit(extras::Waiting::Award)) != 0;
+  };
+  const auto bagCount = [](const pokemon::PokemonState& state, const uint8_t itemId) {
+    return state.bagCounts[itemId - pokemon::EVOLUTION_ITEM_COUNT - 1U];
+  };
+
+  // Every milestone already passed, in the save and the extras file.
+  {
+    pokemon::PokemonState state = stateNow();
+    for (uint16_t species = 1; species <= pokemon::KANTO_SPECIES_COUNT; ++species) {
+      CHECK(pokemon::markSpecies(state.seenSpecies, species));
+      CHECK(pokemon::markSpecies(state.caughtSpecies, species));
+    }
+    state.lifetimeMinutes = 100U * 60U;
+    state.battleProgress = pokemon::POKEMON_GYM_PROGRESS_MASK;
+    while (pokemon::discardFrontPendingEvent(state)) {
+    }
+    state.bagCounts.fill(3);
+    CHECK(store.commit(state));
+    extras::ExtrasState progress = extrasStore.state();
+    progress.rivalPointWon = extras::RIVAL_POINT_COUNT;
+    CHECK(extrasStore.commit(progress));
+  }
+  booksRead = 25;
+  const pokemon::PokemonState before = stateNow();
+
+  // --- Awards off: nothing is shown, recorded, given or written.
+  extras::AwardDelivery delivery{};
+  const std::vector<uint8_t> extrasOff = extrasFileBytes();
+  const auto mainOff = snapshotUpstreamFiles();
+  CHECK(!homeSaysAward());
+  CHECK(!service.takeExtrasAwards(delivery));
+  service.noteExtrasBookAwards();
+  CHECK(extrasFileBytes() == extrasOff && snapshotUpstreamFiles() == mainOff);
+  awardDraws.clear();
+  CHECK(service.creditMinutes(61, 40));
+  CHECK(awardDraws.count(64) == 1 && awardDraws.count(32) == 0);
+
+  // --- Awards on: Home says so before the game is opened, then one delivery.
+  CHECK(extrasStore.setFeatureEnabled(Feature::Awards, true));
+  CHECK(homeSaysAward());
+  const pokemon::PokemonState passed = stateNow();
+  CHECK(service.takeExtrasAwards(delivery));
+  CHECK(delivery.listed == extras::AWARD_MASK && delivery.itemCount == 9 && delivery.waiting == 0);
+  pokemon::PokemonState after = stateNow();
+  for (uint8_t item = 7; item <= 83; ++item) {
+    const auto given = std::count(delivery.itemIds.begin(), delivery.itemIds.begin() + delivery.itemCount, item);
+    CHECK(bagCount(after, item) == bagCount(passed, item) + given);
+  }
+  CHECK(after.receivedItems == passed.receivedItems);  // the awards message names them
+  CHECK(after.battleProgress == before.battleProgress && after.partyRecordIds == before.partyRecordIds);
+  CHECK(!homeSaysAward());
+  checkMainSave();
+
+  // Only once, also after a restart.
+  extrasStore.load();
+  const auto mainOnce = snapshotUpstreamFiles();
+  CHECK(!service.takeExtrasAwards(delivery));
+  service.noteExtrasBookAwards();
+  CHECK(snapshotUpstreamFiles() == mainOnce);
+
+  // The wild encounter roll uses the odds of a full Pokedex.
+  awardDraws.clear();
+  CHECK(service.creditMinutes(61, 40));
+  CHECK(awardDraws.count(32) == 1 && awardDraws.count(64) == 0);
+
+  // --- A full bag: the item waits, Home says so, and it arrives when there is room.
+  {
+    extras::ExtrasState progress = extrasStore.state();
+    progress.awardsEarned = progress.awardsTold = progress.awardsGiven = 0;
+    CHECK(extrasStore.commit(progress));
+    pokemon::PokemonState state = stateNow();
+    const uint8_t candy = extras::awardItem(extras::Award::Book1);
+    state.bagCounts[candy - pokemon::EVOLUTION_ITEM_COUNT - 1U] = 255;
+    CHECK(store.commit(state));
+    CHECK(service.takeExtrasAwards(delivery));
+    const uint16_t candyAwards = extras::awardBit(extras::Award::Book1) | extras::awardBit(extras::Award::RivalLast);
+    CHECK(delivery.waiting == candyAwards && delivery.itemCount == 7);
+    CHECK(homeSaysAward());
+    CHECK(!service.takeExtrasAwards(delivery));
+    state = stateNow();
+    state.bagCounts[candy - pokemon::EVOLUTION_ITEM_COUNT - 1U] = 0;
+    CHECK(store.commit(state));
+    CHECK(service.takeExtrasAwards(delivery));
+    CHECK(delivery.listed == candyAwards && delivery.itemCount == 2);
+    CHECK(bagCount(stateNow(), candy) == 2);
+    CHECK(!homeSaysAward());
+    checkMainSave();
+  }
+
+  pokemon::setExtrasBooksReadSource(nullptr);
+  for (const auto& [path, bytes] : saved) writeStub(path, bytes);
+  checkMainSave();
+  std::printf("  awards: all 12 earned, 9 items given once, full bag waited, save still v11 / 437 bytes\n");
+}
+
 // Every switch this build has is off; the unused ones stay set.
 constexpr uint16_t ALL_FEATURES_OFF = static_cast<uint16_t>(0xFFFFU << pokemon::extras::FEATURE_COUNT);
 
@@ -1636,6 +1775,7 @@ void runExtrasOperations(const bool fixture) {
   runRivalOperations();
   runTradeOperations();
   runSafariOperations();
+  runAwardOperations();
 
   // Deleting the extras files changes nothing else.
   const auto withExtras = snapshotUpstreamFiles();

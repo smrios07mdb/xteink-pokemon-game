@@ -64,13 +64,12 @@ void nothingWaiting() {
 }
 
 void wordsComeMostUrgentFirst() {
-  WaitingSet set =
-      static_cast<WaitingSet>(waitingInSave(everyPromptPending()) | waitingInExtras(eggReadyAndQuestDone()) |
-                              waitingBit(Waiting::Trade) | waitingInExtras(ticketWaiting()) |
-                              waitingBit(Waiting::Rival));
-  const Waiting expected[] = {Waiting::EggReady,   Waiting::QuestReward, Waiting::Trainer,
-                              Waiting::NewPokemon, Waiting::Evolution,   Waiting::NewMove,
-                              Waiting::Trade,      Waiting::SafariTicket, Waiting::Rival};
+  WaitingSet set = static_cast<WaitingSet>(
+      waitingInSave(everyPromptPending()) | waitingInExtras(eggReadyAndQuestDone()) | waitingBit(Waiting::Award) |
+      waitingBit(Waiting::Trade) | waitingInExtras(ticketWaiting()) | waitingBit(Waiting::Rival));
+  const Waiting expected[] = {Waiting::EggReady,     Waiting::QuestReward, Waiting::Trainer, Waiting::NewPokemon,
+                              Waiting::Evolution,    Waiting::NewMove,     Waiting::Award,   Waiting::Trade,
+                              Waiting::SafariTicket, Waiting::Rival};
   static_assert(sizeof(expected) / sizeof(expected[0]) == static_cast<size_t>(Waiting::Count));
   // Each word shows only once everything above it is dealt with.
   for (const Waiting waiting : expected) {
