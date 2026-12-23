@@ -747,6 +747,11 @@ ServiceStatus PokemonService::peekExtrasTrade(const PokemonState& mainState, ext
 }
 
 ServiceStatus PokemonService::loadExtrasTrade(extras::TradeOffer& offer) {
+  // From memory: without an offer the menu opens with no SD read for this.
+  const extras::ExtrasState& extrasState = devicePokemonExtrasStore().state();
+  if (extrasState.tradeAskedRecordId == 0 || !extras::isFeatureEnabled(extrasState, extras::Feature::Traders)) {
+    return ServiceStatus::NotApplicable;
+  }
   PokemonState mainState{};
   const ServiceStatus stateStatus = loadReadyState(mainState);
   if (stateStatus != ServiceStatus::Ok) return stateStatus;

@@ -1237,6 +1237,23 @@ void runTradeOperations() {
     CHECK(snapshotUpstreamFiles() == before);
   }
 
+  // The card cannot be read for a moment: an error, not "the trader left", and
+  // the offer still waits. Without an offer the card is not read at all.
+  {
+    restoreAllFiles(offered);
+    TradeGame game;
+    CHECK(homeSaysTrade(game));
+    extras::TradeOffer offer{};
+    Storage.setFailRead(true);
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::StorageError);
+    Storage.setFailRead(false);
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::Ok);
+    CHECK(game.service.declineExtrasTrade() == ServiceStatus::Ok);
+    Storage.setFailRead(true);
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::NotApplicable);
+    Storage.setFailRead(false);
+  }
+
   // The Pokemon changed after the offer was shown: no trade, the offer goes.
   {
     restoreAllFiles(offered);

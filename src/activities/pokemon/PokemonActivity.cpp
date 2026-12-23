@@ -1516,9 +1516,13 @@ int PokemonActivity::menuTradeIndex() const {
 }
 
 void PokemonActivity::openTrade() {
-  if (service_.loadExtrasTrade(tradeOffer_) != pokemon::ServiceStatus::Ok) {
+  const pokemon::ServiceStatus status = service_.loadExtrasTrade(tradeOffer_);
+  if (status != pokemon::ServiceStatus::Ok) {
     tradeOffer_ = {};
-    showMessage(tr(STR_POKEMON_TRADE_GONE), Screen::Menu);
+    // Only NotApplicable ends the offer; after a failed read it still waits.
+    showMessage(status == pokemon::ServiceStatus::NotApplicable ? tr(STR_POKEMON_TRADE_GONE)
+                                                                : tr(STR_POKEMON_SAVE_ERROR),
+                Screen::Menu);
     return;
   }
   setScreen(Screen::Trade);
@@ -1832,7 +1836,7 @@ void PokemonActivity::refreshExtrasLine(const Screen screen) {
     questReadyMask_ = pokemon::extras::questRewardsReadyMask(extrasStore.state());
   }
   if (screen == Screen::Menu) {
-    // One lookup of the asked Pokemon, only while an offer is open.
+    // Reads the save and the asked Pokemon only while an offer is open.
     if (service_.loadExtrasTrade(tradeOffer_) != pokemon::ServiceStatus::Ok) tradeOffer_ = {};
     dayCareLine_[0] = '\0';
     pokemon::PokemonRecord resident{};
