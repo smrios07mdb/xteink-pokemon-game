@@ -65,7 +65,7 @@ uint16_t kindleHighWaterPermille(const ExtrasState& state, const uint32_t docume
 
 bool raiseKindleMark(ExtrasState& state, const uint32_t documentHash, const uint16_t permille) {
   if (documentHash == 0 || state.kindleMarkCount > KINDLE_MARK_CAPACITY) return false;
-  const ExtrasState before = state;
+  const uint8_t countBefore = state.kindleMarkCount;
   size_t index = findMark(state, documentHash);
   KindleMark mark{documentHash, clampPermille(permille)};
   if (index < state.kindleMarkCount) {
@@ -77,9 +77,15 @@ bool raiseKindleMark(ExtrasState& state, const uint32_t documentHash, const uint
   }
   // Close the gap at `index` and put the mark at the most-recently-used end.
   const size_t last = static_cast<size_t>(state.kindleMarkCount) - 1U;
-  for (size_t slot = index; slot < last; ++slot) state.kindleMarks[slot] = state.kindleMarks[slot + 1U];
-  state.kindleMarks[last] = mark;
-  return !(state == before);
+  // Only the count and these slots can change, so they are compared as they are written.
+  bool changed = state.kindleMarkCount != countBefore;
+  const auto put = [&state, &changed](const size_t slot, const KindleMark& value) {
+    changed = changed || !(state.kindleMarks[slot] == value);
+    state.kindleMarks[slot] = value;
+  };
+  for (size_t slot = index; slot < last; ++slot) put(slot, state.kindleMarks[slot + 1U]);
+  put(last, mark);
+  return changed;
 }
 
 bool noteLocalProgress(ExtrasState& state, const uint32_t documentHash, const uint16_t permille) {

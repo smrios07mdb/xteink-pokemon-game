@@ -2,6 +2,9 @@
 
 #include "PokemonExtras.h"
 
+#include <new>
+#include <type_traits>
+
 namespace pokemon::extras {
 namespace {
 
@@ -154,11 +157,17 @@ void setFeatureEnabled(ExtrasState& state, const Feature feature, const bool ena
   }
 }
 
+void clearExtrasState(ExtrasState& state) {
+  static_assert(std::is_trivially_destructible_v<ExtrasState>);
+  new (&state) ExtrasState();  // `state = ExtrasState{}` may build the empty state on the stack first
+}
+
 void resetExtrasProgress(ExtrasState& state) {
-  ExtrasState fresh{};
-  fresh.featureMask = state.featureMask;
-  fresh.rngState = state.rngState;
-  state = fresh;
+  const uint16_t featureMask = state.featureMask;
+  const uint32_t rngState = state.rngState;
+  clearExtrasState(state);
+  state.featureMask = featureMask;
+  state.rngState = rngState;
 }
 
 void seedRandom(ExtrasState& state, const uint32_t seed) { state.rngState = seed != 0 ? seed : DEFAULT_RNG_SEED; }

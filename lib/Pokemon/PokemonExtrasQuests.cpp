@@ -28,6 +28,23 @@ uint32_t mix(uint32_t x) {
   return x;
 }
 
+// Every field updateDailyQuests() can change. A change to one more field must be added here.
+struct QuestFields {
+  uint32_t rngState;  // a set chosen without a clock draws from the extras RNG
+  uint32_t dayAnchor;
+  std::array<uint8_t, DAILY_QUEST_SLOTS> ids;
+  std::array<uint16_t, DAILY_QUEST_SLOTS> progress;
+  uint8_t doneMask;
+  uint8_t rewardedMask;
+
+  bool operator==(const QuestFields&) const = default;
+};
+
+QuestFields questFields(const ExtrasState& state) {
+  return {state.rngState,      state.questDayAnchor, state.questIds,
+          state.questProgress, state.questDoneMask,  state.questRewardedMask};
+}
+
 void clearSet(ExtrasState& state) {
   state.questIds = {};
   state.questProgress = {};
@@ -214,7 +231,7 @@ bool grantQuestItem(PokemonState& mainState, const uint8_t itemId) {
 bool updateDailyQuests(ExtrasState& state, const QuestClock& clock, const bool eggHeld, const uint16_t minutes,
                        QuestRewards& expiredRewards) {
   if (!questsOn(state)) return false;
-  const ExtrasState before = state;
+  const QuestFields before = questFields(state);
 
   if (clock.clockValid) {
     const uint32_t today = clock.todayIndex & ~QUEST_CLOCKLESS_ANCHOR_BIT;
@@ -224,7 +241,7 @@ bool updateDailyQuests(ExtrasState& state, const QuestClock& clock, const bool e
     advance(state, QuestKind::Read20, minutes);
     advance(state, QuestKind::Read40, minutes);
     advance(state, QuestKind::Read60, minutes);
-    return !(state == before);
+    return !(questFields(state) == before);
   }
 
   if (!hasQuestSet(state)) {
@@ -242,7 +259,7 @@ bool updateDailyQuests(ExtrasState& state, const QuestClock& clock, const bool e
   } else {
     state.questDayAnchor = QUEST_CLOCKLESS_ANCHOR_BIT | counted;
   }
-  return !(state == before);
+  return !(questFields(state) == before);
 }
 
 uint8_t recordQuestBattleWin(ExtrasState& state, const bool trainer) {

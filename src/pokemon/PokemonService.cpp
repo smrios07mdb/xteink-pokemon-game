@@ -11,6 +11,7 @@
 
 #include "PokemonSaveTransfer.h"
 #if defined(CROSSINK_POKEMON_EXTRAS)
+#include "PokemonExtrasHealth.h"
 #include "PokemonExtrasStore.h"
 #endif
 
@@ -1660,7 +1661,11 @@ void PokemonService::flushOnExit(const uint32_t nowMs) {
 }
 
 bool PokemonService::creditFromTracker(void* context, const uint16_t minutes, const uint8_t bookProgressPercent) {
-  return static_cast<PokemonService*>(context)->creditMinutes(minutes, bookProgressPercent);
+  const bool credited = static_cast<PokemonService*>(context)->creditMinutes(minutes, bookProgressPercent);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (credited) noteExtrasHealth("Reading checkpoint");
+#endif
+  return credited;
 }
 
 bool PokemonService::creditMinutes(const uint16_t minutes, const uint8_t bookProgressPercent) {

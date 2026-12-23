@@ -108,6 +108,9 @@ SlotResult inspectSlot(const char* path, extras::ExtrasState& output, uint32_t& 
       return SlotResult::Ok;
     case extras::DecodeStatus::NewerVersion:
       return SlotResult::NewerVersion;
+    case extras::DecodeStatus::OutOfMemory:
+      LOG_ERR("PokemonExtrasStore", "Out of memory decoding %s", path);
+      return SlotResult::ReadFailed;
     case extras::DecodeStatus::Invalid:
     default:
       LOG_ERR("PokemonExtrasStore", "Extras slot is not valid, ignoring %s", path);
@@ -124,7 +127,7 @@ bool hasSequence(const SlotResult result) {
 uint32_t PokemonExtrasStore::nextEntropy() const { return entropy_ != nullptr ? entropy_() : hardwareEntropy(); }
 
 void PokemonExtrasStore::load() {
-  state_ = extras::ExtrasState{};
+  extras::clearExtrasState(state_);
   ready_ = false;
   activeIsA_ = false;
   readOnly_ = false;
