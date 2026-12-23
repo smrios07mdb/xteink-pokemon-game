@@ -136,12 +136,23 @@ void visitV3(IO& io, State& s) {
   io.u8(s.rivalPointWon);
 }
 
+template <typename IO, typename State>
+void visitV4(IO& io, State& s) {
+  io.u32(s.tradeMinuteAnchor);
+  io.u32(s.tradeAskedRecordId);
+  io.u16(s.tradeAskedSpeciesId);
+  io.u16(s.tradeOfferedSpeciesId);
+  io.u8(s.tradeOfferedGender);
+  io.u8(s.tradePending);
+}
+
 // Every version's fields, oldest first, up to `version`.
 template <typename IO, typename State>
 void visitFields(IO& io, State& s, const uint8_t version) {
   visitV1(io, s);
   if (version >= 2) visitV2(io, s);
   if (version >= 3) visitV3(io, s);
+  if (version >= 4) visitV4(io, s);
 }
 
 }  // namespace

@@ -84,6 +84,8 @@ const char* settingsActionLabel(const int index) {
 constexpr int SETTINGS_EXTRAS_ROW = SETTINGS_TOGGLE_COUNT + 3;
 // M3: the Menu's ninth button (full width, after Settings) opens Screen::Quests.
 constexpr int MENU_QUESTS_INDEX = 8;
+// Screen::Trade: heading, picture, name and level above the buttons.
+constexpr int TRADE_OFFER_HEIGHT = 216;
 
 const char* extrasFeatureLabel(const int index) {
   switch (static_cast<pokemon::extras::Feature>(index)) {
@@ -107,6 +109,8 @@ const char* extrasFeatureLabel(const int index) {
       return tr(STR_POKEMON_EXTRAS_OPEN_FROM_BOOKS);
     case pokemon::extras::Feature::Rival:
       return tr(STR_POKEMON_EXTRAS_RIVAL);
+    case pokemon::extras::Feature::Traders:
+      return tr(STR_POKEMON_EXTRAS_TRADERS);
   }
   return "";
 }
@@ -153,6 +157,12 @@ const char* speciesName(const uint16_t id) {
   const pokemon::SpeciesData* species = pokemon::speciesData(id);
   return species == nullptr ? "???" : species->name;
 }
+
+#if defined(CROSSINK_POKEMON_EXTRAS)
+const char* recordName(const pokemon::PokemonRecord& record) {
+  return record.nickname[0] == '\0' ? speciesName(record.speciesId) : record.nickname.data();
+}
+#endif
 
 const char* genderText(const pokemon::Gender gender) {
   if (gender == pokemon::Gender::Male) return tr(STR_POKEMON_MALE);
@@ -983,6 +993,8 @@ bool PokemonActivity::isChoiceButtonScreen() const {
     case Screen::Settings:
 #if defined(CROSSINK_POKEMON_EXTRAS)
     case Screen::RematchConfirm:
+    case Screen::Trade:
+    case Screen::TradeConfirm:
     case Screen::Extras:
     case Screen::Quests:
     case Screen::Tower:
@@ -1148,11 +1160,14 @@ int PokemonActivity::logicalCount() const {
     case Screen::EvolveConfirm:
 #if defined(CROSSINK_POKEMON_EXTRAS)
     case Screen::RematchConfirm:
+    case Screen::Trade:
+    case Screen::TradeConfirm:
 #endif
       return screen_ == Screen::Move ? snapshot_.partyCount : 2;
     case Screen::Menu:
 #if defined(CROSSINK_POKEMON_EXTRAS)
-      return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuRivalIndex() >= 0 ? 1 : 0);
+      return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0) +
+             (menuRivalIndex() >= 0 ? 1 : 0);
 #else
       return 8;
 #endif
@@ -1259,7 +1274,8 @@ int PokemonActivity::listTop() const {
       screen_ == Screen::PcReleaseConfirm || screen_ == Screen::EvolveConfirm)
     top += 72;
 #if defined(CROSSINK_POKEMON_EXTRAS)
-  if (screen_ == Screen::RematchConfirm) top += 72;
+  if (screen_ == Screen::RematchConfirm || screen_ == Screen::TradeConfirm) top += 72;
+  if (screen_ == Screen::Trade) top += TRADE_OFFER_HEIGHT;
 #endif
   if (screen_ == Screen::Gender) top += 180;
   if (screen_ == Screen::NicknameQuestion) top += 210;
@@ -1492,11 +1508,86 @@ uint16_t PokemonActivity::playerStarterSpecies() {
   return service_.readRecord(1, starter) == pokemon::ServiceStatus::Ok ? starter.speciesId : 0;
 }
 
+// --- Traders (docs/extras/features/13-traders.md) -----------------------------
+
+int PokemonActivity::menuTradeIndex() const {
+  if (tradeOffer_.level == 0) return -1;
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0);
+}
+
+void PokemonActivity::openTrade() {
+  const pokemon::ServiceStatus status = service_.loadExtrasTrade(tradeOffer_);
+  if (status != pokemon::ServiceStatus::Ok) {
+    tradeOffer_ = {};
+    // Only NotApplicable ends the offer; after a failed read it still waits.
+    showMessage(status == pokemon::ServiceStatus::NotApplicable ? tr(STR_POKEMON_TRADE_GONE)
+                                                                : tr(STR_POKEMON_SAVE_ERROR),
+                Screen::Menu);
+    return;
+  }
+  setScreen(Screen::Trade);
+}
+
+void PokemonActivity::activateTrade() {
+  if (selected_ == 0) {
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_TRADE_QUESTION), recordName(tradeOffer_.asked));
+    setScreen(Screen::TradeConfirm, /*selected=*/1);  // starts on No
+    return;
+  }
+  if (service_.declineExtrasTrade() == pokemon::ServiceStatus::StorageError) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
+  setScreen(Screen::Menu);
+}
+
+void PokemonActivity::confirmTrade() {
+  if (selected_ != 0) {
+    setScreen(Screen::Trade);
+    return;
+  }
+  const pokemon::extras::TradeOffer agreed = tradeOffer_;
+  const pokemon::ServiceStatus status = service_.acceptExtrasTrade(agreed);
+  if (!refreshSnapshot()) return;
+  if (status == pokemon::ServiceStatus::NotApplicable) {
+    showMessage(tr(STR_POKEMON_TRADE_GONE), Screen::Menu);
+    return;
+  }
+  if (status != pokemon::ServiceStatus::Ok) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
+  char text[sizeof(message_)];
+  snprintf(text, sizeof(text), tr(STR_POKEMON_TRADE_DONE), recordName(agreed.asked), speciesName(agreed.speciesId));
+  showMessage(text, Screen::Menu);
+}
+
+void PokemonActivity::renderTradeOffer(const int contentTop) {
+  const int columnWidth = renderer.getScreenWidth() / 2;
+  const auto column = [&](const int index, const char* heading, const uint16_t speciesId, const char* name) {
+    const int left = index * columnWidth;
+    const auto line = [&](const int font, const int y, const char* text, const EpdFontFamily::Style style) {
+      const std::string fitted = renderer.truncatedText(font, text, columnWidth - 16, style);
+      renderer.drawText(font, left + (columnWidth - renderer.getTextWidth(font, fitted.c_str(), style)) / 2, y,
+                        fitted.c_str(), true, style);
+    };
+    line(UI_10_FONT_ID, contentTop + 10, heading, EpdFontFamily::REGULAR);
+    pokemon::drawPokemonSpeciesArt(renderer, speciesId, true,
+                                   Rect{left + (columnWidth - 120) / 2, contentTop + 42, 120, 90});
+    line(UI_12_FONT_ID, contentTop + 142, name, EpdFontFamily::BOLD);
+    char level[32];
+    snprintf(level, sizeof(level), "%s %u", tr(STR_POKEMON_LEVEL), static_cast<unsigned>(tradeOffer_.level));
+    line(UI_10_FONT_ID, contentTop + 174, level, EpdFontFamily::REGULAR);
+  };
+  column(0, tr(STR_POKEMON_TRADE_GIVE), tradeOffer_.asked.speciesId, recordName(tradeOffer_.asked));
+  column(1, tr(STR_POKEMON_TRADE_GET), tradeOffer_.speciesId, speciesName(tradeOffer_.speciesId));
+}
+
 // --- Rival (docs/extras/features/12-rival.md) ---------------------------------
 
 int PokemonActivity::menuRivalIndex() const {
   if (service_.extrasRivalPoint(snapshot_.state) == 0) return -1;
-  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0);
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0);
 }
 
 void PokemonActivity::startRivalBattle() {
@@ -1745,6 +1836,8 @@ void PokemonActivity::refreshExtrasLine(const Screen screen) {
     questReadyMask_ = pokemon::extras::questRewardsReadyMask(extrasStore.state());
   }
   if (screen == Screen::Menu) {
+    // Reads the save and the asked Pokemon only while an offer is open.
+    if (service_.loadExtrasTrade(tradeOffer_) != pokemon::ServiceStatus::Ok) tradeOffer_ = {};
     dayCareLine_[0] = '\0';
     pokemon::PokemonRecord resident{};
     if (service_.readDayCareRecord(resident)) {
@@ -3030,11 +3123,15 @@ void PokemonActivity::activate() {
       return;
     case Screen::Menu:
 #if defined(CROSSINK_POKEMON_EXTRAS)
+      if (selected_ == menuTradeIndex()) {
+        openTrade();
+        return;
+      }
       if (selected_ == menuRivalIndex()) {
         startRivalBattle();
         return;
       }
-      if (selected_ == MENU_QUESTS_INDEX) {
+      if (menuShowsQuests() && selected_ == MENU_QUESTS_INDEX) {
         setScreen(Screen::Quests);
         return;
       }
@@ -3078,6 +3175,12 @@ void PokemonActivity::activate() {
     }
     case Screen::Tower:
       activateTowerRow();
+      return;
+    case Screen::Trade:
+      activateTrade();
+      return;
+    case Screen::TradeConfirm:
+      confirmTrade();
       return;
     case Screen::RematchConfirm: {
       const uint8_t gymIndex = confirmRematchGym_;
@@ -4074,6 +4177,9 @@ void PokemonActivity::goBack() {
     case Screen::Tower:
       setScreen(Screen::GymList, pokemon::GYM_COUNT);
       return;
+    case Screen::TradeConfirm:
+      setScreen(Screen::Trade);
+      return;
     case Screen::RematchConfirm:
       setScreen(Screen::GymList, confirmRematchGym_ > 0 ? confirmRematchGym_ - 1 : 0);
       return;
@@ -4477,6 +4583,7 @@ void PokemonActivity::buildRows() {
       case Screen::EvolveConfirm:
 #if defined(CROSSINK_POKEMON_EXTRAS)
       case Screen::RematchConfirm:
+      case Screen::TradeConfirm:
 #endif
         row(local, index == 0 ? tr(STR_YES) : tr(STR_NO));
         break;
@@ -4494,6 +4601,9 @@ void PokemonActivity::buildRows() {
                                 : tr(STR_POKEMON_SETTINGS));
         break;
 #if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::Trade:
+        row(local, index == 0 ? tr(STR_POKEMON_TRADE) : tr(STR_POKEMON_TRADE_DECLINE));
+        break;
       case Screen::Extras:
         row(local, extrasFeatureLabel(index), extrasFeatureValue(index));
         break;
@@ -5116,6 +5226,14 @@ void PokemonActivity::renderFocused() {
     return;
   }
 #if defined(CROSSINK_POKEMON_EXTRAS)
+  if (screen_ == Screen::Trade) {
+    renderTradeOffer(contentTop);
+    return;
+  }
+  if (screen_ == Screen::TradeConfirm) {
+    centered(renderer, UI_12_FONT_ID, contentTop + 6, message_, EpdFontFamily::BOLD);
+    return;
+  }
   if (screen_ == Screen::RematchConfirm) {
     // Two lines: the question, then what it costs and what is left.
     const char* newline = strchr(message_, '\n');
@@ -5501,15 +5619,20 @@ void PokemonActivity::renderMenuGrid() {
   const int count = logicalCount();
   if (count <= 0) return;
 #if defined(CROSSINK_POKEMON_EXTRAS)
+  const int tradeIndex = menuTradeIndex();
   const int rivalIndex = menuRivalIndex();
 #endif
   for (int index = 0; index < count; ++index) {
 #if defined(CROSSINK_POKEMON_EXTRAS)
+    if (index == tradeIndex) {
+      drawGridButton(buttonGridCellRect(index), index == selected_, tr(STR_POKEMON_WAITING_TRADE));
+      continue;
+    }
     if (index == rivalIndex) {
       drawRivalButton(buttonGridCellRect(index), index == selected_);
       continue;
     }
-    if (index == MENU_QUESTS_INDEX) {
+    if (menuShowsQuests() && index == MENU_QUESTS_INDEX) {
       drawGridButton(buttonGridCellRect(index), index == selected_,
                      questReadyMask_ != 0 ? tr(STR_POKEMON_QUESTS_READY) : tr(STR_POKEMON_QUESTS));
       continue;
@@ -6138,10 +6261,14 @@ void PokemonActivity::renderChoiceButtons() {
       case Screen::EvolveConfirm:
 #if defined(CROSSINK_POKEMON_EXTRAS)
       case Screen::RematchConfirm:
+      case Screen::TradeConfirm:
 #endif
         label = index == 0 ? tr(STR_YES) : tr(STR_NO);
         break;
 #if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::Trade:
+        label = index == 0 ? tr(STR_POKEMON_TRADE) : tr(STR_POKEMON_TRADE_DECLINE);
+        break;
       case Screen::Extras:
         snprintf(combined, sizeof(combined), "%s: %s", extrasFeatureLabel(index), extrasFeatureValue(index));
         label = combined;
@@ -6989,6 +7116,8 @@ void PokemonActivity::renderHeaderAndHints() {
     title = tr(STR_POKEMON_BATTLE_TOWER);
   else if (screen_ == Screen::RematchConfirm)
     title = tr(STR_POKEMON_GYM_BATTLE);
+  else if (screen_ == Screen::Trade || screen_ == Screen::TradeConfirm)
+    title = tr(STR_POKEMON_TRADE);
 #endif
   else if (screen_ == Screen::PcReleaseConfirm)
     title = tr(STR_POKEMON_PC_BOX);

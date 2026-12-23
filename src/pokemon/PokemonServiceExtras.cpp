@@ -9,14 +9,16 @@
 //   R3  the main save changes only through awardFixedXp(), an ordinary
 //       wild Encounter (streak milestone, book boss), a hatch appended like a
 //       catch, quest items and the boss's balls put in the bag the way
-//       upstream's own drops are, and synced reading through creditMinutes();
+//       upstream's own drops are, and synced reading through creditMinutes().
+//       One approved exception: a trade the player confirmed twice replaces
+//       one boxed record (acceptExtrasTrade());
 //   R4  reading statistics are only read (PokemonExtrasHooks);
 //   R5  everything here is best effort: a missing, corrupt or unwritable
 //       extras file never fails a main-save operation;
 //   R6  main save first, then extras. The exceptions record their intent in
 //       extras first, so a crash loses and never duplicates: the milestone
-//       encounter, the egg hatch, quest rewards, the Kindle mark and the book
-//       boss (see each below).
+//       encounter, the egg hatch, quest rewards, the Kindle mark, the book
+//       boss and a trade (see each below).
 
 #include <Logging.h>
 
@@ -63,6 +65,7 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
   PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
   if (extrasStore.readOnly()) return;
   settleExtrasPendingHatch();
+  settleExtrasPendingTrade();
   const bool streaksOn = extrasStore.isFeatureEnabled(extras::Feature::Streaks);
   const bool eggsOn = extrasStore.isFeatureEnabled(extras::Feature::Eggs);
   const bool questsOn = extrasStore.isFeatureEnabled(extras::Feature::DailyQuests);
@@ -74,8 +77,9 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
       extrasStore.isFeatureEnabled(extras::Feature::BookBoss) && extras::hasHeldBoss(extrasStore.state());
   // M5: Battle Passes accrue once the Champion is beaten (checked below).
   const bool postGameOn = extrasStore.isFeatureEnabled(extras::Feature::PostGame);
+  const bool tradersOn = extrasStore.isFeatureEnabled(extras::Feature::Traders);
   // Nothing to do: no stats read, no extras write, nothing in the main save.
-  if (!streaksOn && !eggsOn && !questsOn && !markOn && !bossWaiting && !postGameOn &&
+  if (!streaksOn && !eggsOn && !questsOn && !markOn && !bossWaiting && !postGameOn && !tradersOn &&
       extrasStore.state().dayCareRecordId == 0) {
     return;
   }
@@ -196,6 +200,25 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
   // M5: Battle Passes from lifetime minutes (read only). Nothing changes
   // before the Champion is beaten, so no write until then.
   if (postGameOn && store_.loadState(mainState)) extras::accrueBattlePasses(*copy, mainState);
+
+  // Traders: drops an offer whose Pokemon is gone, else looks for the next one
+  // every TRADE_INTERVAL_MINUTES. Extras only.
+  if (tradersOn && store_.loadState(mainState)) {
+    extras::TradeOffer offer{};
+    if (extras::isTradeOpen(*copy)) {
+      PokemonRecord asked{};
+      const RecordLookup lookup = lookupRecord(store_, copy->tradeAskedRecordId, asked);
+      if (lookup != RecordLookup::ReadFailed && !extras::readTradeOffer(*copy, mainState, asked, offer)) {
+        extras::closeTrade(*copy, mainState);
+      }
+    } else if (extras::isTraderDue(*copy, mainState)) {
+      extras::TradeSearch search(*copy, mainState);
+      const auto consider = [](void* context, const PokemonRecord& record) {
+        static_cast<extras::TradeSearch*>(context)->consider(record);
+      };
+      if (store_.visitRecords(consider, &search)) search.finish();
+    }
+  }
 
   if (*copy != extrasStore.state() && !extrasStore.commit(*copy)) {
     LOG_ERR("PokemonService", "Failed to save extras after reading credit");
@@ -707,6 +730,127 @@ ServiceStatus PokemonService::noteExtrasRivalWin(const uint8_t point, const uint
   rewardItemId = grantExtrasTrainerItem(rewardLevel);
   applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
   return ServiceStatus::Ok;
+}
+
+// --- Traders --------------------------------------------------------------
+
+ServiceStatus PokemonService::peekExtrasTrade(const PokemonState& mainState, extras::TradeOffer& offer) {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  // An offer that could not be answered is not shown (as with the rival).
+  if (extrasStore.readOnly() || !extras::isTradeOpen(extrasStore.state())) return ServiceStatus::NotApplicable;
+  PokemonRecord asked{};
+  if (lookupRecord(store_, extrasStore.state().tradeAskedRecordId, asked) == RecordLookup::ReadFailed) {
+    return ServiceStatus::StorageError;
+  }
+  return extras::readTradeOffer(extrasStore.state(), mainState, asked, offer) ? ServiceStatus::Ok
+                                                                              : ServiceStatus::NotApplicable;
+}
+
+ServiceStatus PokemonService::loadExtrasTrade(extras::TradeOffer& offer) {
+  // From memory: without an offer the menu opens with no SD read for this.
+  const extras::ExtrasState& extrasState = devicePokemonExtrasStore().state();
+  if (extrasState.tradeAskedRecordId == 0 || !extras::isFeatureEnabled(extrasState, extras::Feature::Traders)) {
+    return ServiceStatus::NotApplicable;
+  }
+  PokemonState mainState{};
+  const ServiceStatus stateStatus = loadReadyState(mainState);
+  if (stateStatus != ServiceStatus::Ok) return stateStatus;
+  const ServiceStatus status = peekExtrasTrade(mainState, offer);
+  if (status == ServiceStatus::NotApplicable) {
+    PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+    if (!extrasStore.readOnly() && extras::isTradeOpen(extrasStore.state())) (void)declineExtrasTrade();
+  }
+  return status;
+}
+
+ServiceStatus PokemonService::declineExtrasTrade() {
+  PokemonState mainState{};
+  const ServiceStatus stateStatus = loadReadyState(mainState);
+  if (stateStatus != ServiceStatus::Ok) return stateStatus;
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (!extras::isTradeOpen(extrasStore.state())) return ServiceStatus::NotApplicable;
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return ServiceStatus::StorageError;
+  extras::closeTrade(*copy, mainState);
+  if (!extrasStore.commit(*copy)) {
+    LOG_ERR("PokemonService", "Failed to end a trade offer");
+    return ServiceStatus::StorageError;
+  }
+  return ServiceStatus::Ok;
+}
+
+ServiceStatus PokemonService::acceptExtrasTrade(const extras::TradeOffer& shown) {
+  // The Pokemon as it is now, straight from the main save.
+  extras::TradeOffer offer{};
+  const ServiceStatus offerStatus = loadExtrasTrade(offer);
+  if (offerStatus != ServiceStatus::Ok) return offerStatus;
+  if (!(offer == shown)) return ServiceStatus::NotApplicable;
+  PokemonState mainState{};
+  if (!store_.loadState(mainState)) return ServiceStatus::StorageError;
+  RecordMutation mutation{};
+  if (!extras::buildTrade(offer, mainState, mutation)) return ServiceStatus::NotApplicable;
+
+  // 1. Intent, in extras.
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  {
+    const StatePtr copy = copyExtrasState(extrasStore);
+    if (!copy || !extras::beginTrade(*copy)) return ServiceStatus::StorageError;
+    if (!extrasStore.commit(*copy)) {
+      LOG_ERR("PokemonService", "Failed to save the trade intent");
+      return ServiceStatus::StorageError;
+    }
+  }
+
+  // 2. One Replace under the same record id. A write reported as failed can
+  // still be on the card, so then the save is opened again and says which
+  // Pokemon it holds.
+  if (!store_.commit(mainState, mutation)) {
+    LOG_ERR("PokemonService", "Failed to write the trade");
+    if (store_.begin() != StoreBeginResult::Ready) return ServiceStatus::StorageError;
+  }
+  PokemonRecord received{};
+  const bool written = store_.readRecord(offer.asked.recordId, received) && received == mutation.record;
+
+  // 3. Side files, then done in extras. A failure stays pending and is
+  // finished the next time the save is used.
+  settleExtrasPendingTrade();
+  return written ? ServiceStatus::Ok : ServiceStatus::StorageError;
+}
+
+void PokemonService::settleExtrasPendingTrade() {
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (extrasStore.state().tradePending == 0 || extrasStore.readOnly() || !store_.isReady()) return;
+  const uint32_t recordId = extrasStore.state().tradeAskedRecordId;
+  PokemonState mainState{};
+  PokemonRecord record{};
+  if (!store_.loadState(mainState)) return;
+  const RecordLookup lookup = lookupRecord(store_, recordId, record);
+  if (lookup == RecordLookup::ReadFailed) return;  // unsure: try again next time, never guess
+  const bool written =
+      extras::isTradeWritten(extrasStore.state(), lookup == RecordLookup::Found ? &record : nullptr);
+  if (written && !resetTradedSideData(recordId)) {
+    LOG_ERR("PokemonService", "Failed to clear old data of traded record %u", static_cast<unsigned>(recordId));
+    return;
+  }
+  const StatePtr copy = copyExtrasState(extrasStore);
+  if (!copy) return;
+  extras::settleTrade(*copy, mainState, written);
+  if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to settle a trade");
+}
+
+bool PokemonService::resetTradedSideData(const uint32_t recordId) {
+  if (!battleStore_.isLoaded() || !movesetStore_.isLoaded() || !ivEvStore_.isLoaded()) return false;
+  if (battleStore_.findEntry(recordId) != nullptr && !battleStore_.removeEntry(recordId)) return false;
+  if (movesetStore_.findEntry(recordId) != nullptr && !movesetStore_.removeEntry(recordId)) return false;
+  clearPendingIvEvRoll(recordId);
+  // New hidden stats over the old ones in one write, no training kept.
+  IvEvEntry fresh{};
+  fresh.recordId = recordId;
+  rollIvSet(random_, fresh.iv);
+  if (ivEvStore_.upsertEntry(fresh)) return true;
+  if (ivEvStore_.findEntry(recordId) != nullptr) return false;
+  cachePendingIvEvRoll(fresh);  // nothing old there: ensureIvEv() retries with these
+  return true;
 }
 
 void PokemonService::healExtrasTowerParty() {

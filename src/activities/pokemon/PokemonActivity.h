@@ -70,6 +70,8 @@ class PokemonActivity final : public Activity {
     Quests,  // Menu > Quests: the day's three quests and Claim
     Tower,   // M5: Gym Battle > Battle Tower (post-game)
     RematchConfirm,  // M5: Yes/No before a rematch spends a Battle Pass
+    Trade,           // Menu > Trade offer: what the trader wants and gives
+    TradeConfirm,    // Yes/No before that Pokemon is given away
 #endif
     ResetFirst,
     ResetFinal,
@@ -298,6 +300,14 @@ class PokemonActivity final : public Activity {
   bool showExtrasNotices();
   // What menu open does after the notices (or right away without them).
   void continueInitialScreen();
+  // Traders (docs/extras/features/13-traders.md): the Menu button after Quests
+  // while an offer waits; -1 otherwise. Tapping it opens Screen::Trade.
+  int menuTradeIndex() const;
+  // Opens Screen::Trade, or says the trader left when the offer no longer holds.
+  void openTrade();
+  void activateTrade();
+  void confirmTrade();
+  void renderTradeOffer(int contentTop);
   // Rival (docs/extras/features/12-rival.md): the Menu's last button while he
   // waits; -1 otherwise. Tapping it starts the battle.
   int menuRivalIndex() const;
@@ -388,6 +398,8 @@ class PokemonActivity final : public Activity {
   // The rival point being fought (0 = none), also on the road-trainer path.
   // His team can have six, so it sits in rematchTeam_.
   uint8_t rivalPoint_ = 0;
+  // The offer on Screen::Trade, and the only one a Yes agrees to. level 0 = none.
+  pokemon::extras::TradeOffer tradeOffer_{};
 #endif
   char message_[192]{};  // long enough for a 32-byte nickname inside a translated (up to ~2 bytes per letter) sentence
   pokemon::BattleCombatant battlePlayer_{};

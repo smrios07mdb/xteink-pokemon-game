@@ -35,12 +35,14 @@
 #include "PokemonExtrasPostGame.h"
 #include "PokemonExtrasQuests.h"
 #include "PokemonExtrasRules.h"
+#include "PokemonExtrasTrade.h"
 #include "PokemonStoreCodec.h"
 #include "pokemon/PokemonBattleStore.h"
 #include "pokemon/PokemonExtrasHooks.h"
 #include "pokemon/PokemonExtrasStore.h"
 #include "pokemon/PokemonHallOfFameStore.h"
 #include "pokemon/PokemonIvEvStore.h"
+#include "pokemon/PokemonMovesetStore.h"
 #include "pokemon/PokemonService.h"
 #include "pokemon/PokemonStore.h"
 
@@ -1098,6 +1100,275 @@ void runRivalOperations() {
   std::printf("  rival: 5 points won, 1 item each, badges and Hall of Fame unchanged\n");
 }
 
+// Traders (docs/extras/features/13-traders.md): the one extra that replaces a
+// Pokemon. Same record id, nothing else in the save touched, and a power cut
+// at any byte leaves exactly one of the two Pokemon, never the new one with
+// the old one's moves, battle state or hidden stats.
+struct TradeGame {
+  pokemon::PokemonStore store;
+  pokemon::PokemonBattleStore battleStore;
+  pokemon::PokemonIvEvStore ivEvStore;
+  pokemon::PokemonMovesetStore movesetStore;  // the service has its own; this one checks the file
+  pokemon::PokemonHallOfFameStore hallOfFameStore;
+  pokemon::PokemonService service{store, battleStore, ivEvStore, hallOfFameStore, {nullptr, zeroRandom}};
+};
+
+std::map<std::string, std::vector<uint8_t>> snapshotAllFiles() {
+  auto files = snapshotUpstreamFiles();
+  for (const char* path : EXTRAS_PATHS) {
+    if (Storage.exists(path)) files[path] = readStub(path);
+  }
+  return files;
+}
+
+void restoreAllFiles(const std::map<std::string, std::vector<uint8_t>>& files) {
+  Storage.clear();
+  for (const auto& [path, bytes] : files) writeStub(path, bytes);
+  pokemon::devicePokemonExtrasStore().load();
+}
+
+void runTradeOperations() {
+  using pokemon::ServiceStatus;
+  using pokemon::extras::Feature;
+  namespace extras = pokemon::extras;
+
+  pokemon::PokemonExtrasStore& extrasStore = pokemon::devicePokemonExtrasStore();
+  extrasStore.load();
+  for (uint8_t index = 0; index < extras::FEATURE_COUNT; ++index) {
+    CHECK(extrasStore.setFeatureEnabled(static_cast<Feature>(index), false));
+  }
+
+  // A boxed Kadabra with a taught move, a PP Up, lost HP and training.
+  constexpr uint16_t KADABRA = 64;
+  constexpr uint16_t ALAKAZAM = 65;
+  uint32_t askedId = 0;
+  pokemon::BattleRecordEntry oldBattle{};
+  pokemon::IvEvEntry oldIvEv{};
+  pokemon::PokemonRecord oldRecord{};
+  uint32_t recordCount = 0;
+  {
+    TradeGame game;
+    pokemon::PokemonSnapshot snapshot{};
+    CHECK(game.service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+    askedId = game.store.nextRecordId();
+    oldRecord.recordId = askedId;
+    oldRecord.speciesId = KADABRA;
+    oldRecord.caughtLevel = 20;
+    oldRecord.totalXp = pokemon::xpRequired(20) + 3;
+    oldRecord.gender = pokemon::Gender::Male;
+    oldRecord.origin = pokemon::Origin::Caught;
+    CHECK(pokemon::setNickname(oldRecord, "Spoony"));
+    pokemon::PokemonState state = snapshot.state;
+    CHECK(pokemon::markSpecies(state.seenSpecies, KADABRA) && pokemon::markSpecies(state.caughtSpecies, KADABRA));
+    CHECK(game.store.commit(state, {askedId, oldRecord, pokemon::RecordMutationKind::Append}));
+    recordCount = game.store.recordCount();
+
+    oldIvEv.recordId = askedId;
+    oldIvEv.iv.fill(9);
+    oldIvEv.ev.fill(77);
+    CHECK(game.ivEvStore.upsertEntry(oldIvEv));
+    CHECK(game.battleStore.reset());  // room for one entry on a real save whose slots are full
+    oldBattle.recordId = askedId;
+    oldBattle.currentHp = 3;
+    oldBattle.moves = {99, 0, 0, 0};
+    oldBattle.pp = {1, 0, 0, 0};
+    oldBattle.ppUp = {2, 0, 0, 0};
+    CHECK(game.battleStore.upsertEntry(oldBattle));
+    CHECK(game.movesetStore.upsertEntry({askedId, oldBattle.moves, oldBattle.ppUp}));
+  }
+  const auto before = snapshotUpstreamFiles();
+
+  // Switch off: no offer however long the reading, nothing written.
+  {
+    TradeGame game;
+    CHECK(game.store.begin() == pokemon::StoreBeginResult::Ready);
+    const std::vector<uint8_t> extrasBefore = extrasFileBytes();
+    for (int hour = 0; hour < 6; ++hour) CHECK(game.service.creditMinutes(60, 40));
+    extras::TradeOffer offer{};
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::NotApplicable);
+    CHECK(extrasFileBytes() == extrasBefore);
+  }
+
+  // On: an offer after 5 credited hours, and Home says so.
+  CHECK(extrasStore.setFeatureEnabled(Feature::Traders, true));
+  const auto homeSaysTrade = [](TradeGame& game) {
+    pokemon::PokemonDashboardSnapshot home{};
+    CHECK(game.service.loadDashboardSnapshot(home) == ServiceStatus::Ok);
+    return (home.waiting & extras::waitingBit(extras::Waiting::Trade)) != 0;
+  };
+  {
+    TradeGame game;
+    CHECK(game.store.begin() == pokemon::StoreBeginResult::Ready);
+    for (int hour = 0; hour < 5; ++hour) CHECK(game.service.creditMinutes(60, 40));
+    CHECK(!extras::isTradeOpen(extrasStore.state()) && !homeSaysTrade(game));  // the first credit only starts the clock
+    CHECK(game.service.creditMinutes(60, 40));
+    CHECK(extras::isTradeOpen(extrasStore.state()) && homeSaysTrade(game));
+    CHECK(game.service.declineExtrasTrade() == ServiceStatus::Ok);
+    CHECK(!extras::isTradeOpen(extrasStore.state()) && !homeSaysTrade(game));
+    checkMainSave();
+  }
+  restoreAllFiles([&] {
+    auto files = snapshotAllFiles();
+    for (const auto& [path, bytes] : before) files[path] = bytes;
+    return files;
+  }());
+
+  // The offer the rest of the checks use.
+  extras::ExtrasState withOffer = extrasStore.state();
+  withOffer.tradeAskedRecordId = askedId;
+  withOffer.tradeAskedSpeciesId = KADABRA;
+  withOffer.tradeOfferedSpeciesId = ALAKAZAM;
+  withOffer.tradeOfferedGender = static_cast<uint8_t>(pokemon::Gender::Female);
+  CHECK(extrasStore.commit(withOffer));
+  const auto offered = snapshotAllFiles();
+
+  // Looking at it, "No" and "Back" write nothing at all; "No thanks" ends the
+  // offer in extras and leaves the save as it was.
+  extras::TradeOffer shown{};
+  {
+    TradeGame game;
+    CHECK(homeSaysTrade(game));
+    CHECK(game.service.loadExtrasTrade(shown) == ServiceStatus::Ok);
+    CHECK(shown.asked == oldRecord && shown.speciesId == ALAKAZAM && shown.level == 20);
+    CHECK(snapshotAllFiles() == offered);
+    CHECK(game.service.declineExtrasTrade() == ServiceStatus::Ok);
+    CHECK(snapshotUpstreamFiles() == before);
+    CHECK(game.service.acceptExtrasTrade(shown) == ServiceStatus::NotApplicable);  // answered already
+    CHECK(snapshotUpstreamFiles() == before);
+  }
+
+  // The card cannot be read for a moment: an error, not "the trader left", and
+  // the offer still waits. Without an offer the card is not read at all.
+  {
+    restoreAllFiles(offered);
+    TradeGame game;
+    CHECK(homeSaysTrade(game));
+    extras::TradeOffer offer{};
+    Storage.setFailRead(true);
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::StorageError);
+    Storage.setFailRead(false);
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::Ok);
+    CHECK(game.service.declineExtrasTrade() == ServiceStatus::Ok);
+    Storage.setFailRead(true);
+    CHECK(game.service.loadExtrasTrade(offer) == ServiceStatus::NotApplicable);
+    Storage.setFailRead(false);
+  }
+
+  // The Pokemon changed after the offer was shown: no trade, the offer goes.
+  {
+    restoreAllFiles(offered);
+    TradeGame game;
+    CHECK(game.service.renamePokemon(askedId, "Other") == ServiceStatus::Ok);
+    CHECK(game.service.acceptExtrasTrade(shown) == ServiceStatus::NotApplicable);
+    pokemon::PokemonRecord record{};
+    CHECK(game.service.readRecord(askedId, record) == ServiceStatus::Ok && record.speciesId == KADABRA);
+    extras::DayCareSendResult sent{};
+    CHECK(extrasStore.setFeatureEnabled(Feature::DayCare, true));
+    CHECK(game.service.sendToDayCare(askedId, sent) == ServiceStatus::Ok);
+    CHECK(sent == extras::DayCareSendResult::Sent && !homeSaysTrade(game));
+    CHECK(game.service.loadExtrasTrade(shown) == ServiceStatus::NotApplicable);
+    CHECK(extrasStore.state().tradeAskedRecordId == 0);
+    CHECK(game.service.releasePokemon(askedId) == ServiceStatus::Ok);
+  }
+
+  // What must hold whenever the game is opened again. True: the trade is done.
+  const auto checkAfterReopening = [&](const char* when, const size_t cut) {
+    const int failuresBefore = failures;
+    TradeGame game;
+    pokemon::PokemonSnapshot snapshot{};
+    CHECK(game.service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+    CHECK(extrasStore.state().tradePending == 0);
+    CHECK(game.store.recordCount() == recordCount);
+    pokemon::PokemonRecord record{};
+    CHECK(game.service.readRecord(askedId, record) == ServiceStatus::Ok);
+    const pokemon::BattleRecordEntry* battle = game.battleStore.findEntry(askedId);
+    const pokemon::MovesetEntry* moves = game.movesetStore.findEntry(askedId);
+    const pokemon::IvEvEntry* ivEv = game.ivEvStore.findEntry(askedId);
+    const bool traded = record.speciesId == ALAKAZAM;
+    if (traded) {
+      CHECK(pokemon::levelForXp(record.totalXp) == 20 && record.gender == pokemon::Gender::Female);
+      CHECK(record.nickname[0] == '\0');
+      CHECK(battle == nullptr && moves == nullptr);
+      CHECK(ivEv != nullptr && ivEv->iv != oldIvEv.iv && ivEv->ev == decltype(ivEv->ev){});
+      const pokemon::BattleRecordEntry fresh = game.service.peekBattleMoves(record);
+      CHECK(fresh.moves != oldBattle.moves && fresh.ppUp == decltype(fresh.ppUp){});
+      CHECK(extrasStore.state().tradeAskedRecordId == 0);
+    } else {
+      CHECK(record == oldRecord);
+      CHECK(battle != nullptr && *battle == oldBattle);
+      CHECK(moves != nullptr && moves->moves == oldBattle.moves && moves->ppUp == oldBattle.ppUp);
+      CHECK(ivEv != nullptr && *ivEv == oldIvEv);
+      CHECK(extras::isTradeOpen(extrasStore.state()));  // the offer still waits
+    }
+    if (failures != failuresBefore) std::fprintf(stderr, "  (%s, cut after %lu bytes)\n", when, (unsigned long)cut);
+    return traded;
+  };
+
+  // The trade itself, uninterrupted.
+  {
+    restoreAllFiles(offered);
+    TradeGame game;
+    pokemon::PokemonSnapshot snapshotBefore{};
+    CHECK(game.service.loadSnapshot(snapshotBefore) == ServiceStatus::Ok);
+    CHECK(game.service.loadExtrasTrade(shown) == ServiceStatus::Ok);
+    CHECK(game.service.acceptExtrasTrade(shown) == ServiceStatus::Ok);
+    pokemon::PokemonSnapshot snapshotAfter{};
+    CHECK(game.service.loadSnapshot(snapshotAfter) == ServiceStatus::Ok);
+    // One main-save write; only the Pokedex marks differ in the state.
+    CHECK(snapshotAfter.state.sequence == snapshotBefore.state.sequence + 1);
+    pokemon::PokemonState expected = snapshotBefore.state;
+    expected.sequence = snapshotAfter.state.sequence;
+    CHECK(pokemon::markSpecies(expected.seenSpecies, ALAKAZAM) && pokemon::markSpecies(expected.caughtSpecies, ALAKAZAM));
+    CHECK(snapshotAfter.state == expected);
+    CHECK(snapshotAfter.party == snapshotBefore.party);
+    checkMainSave();
+    extrasStore.load();
+    CHECK(checkAfterReopening("no cut", 0));
+  }
+
+  // The same with the power cut after every single byte, then again while the
+  // next opening finishes it.
+  size_t cuts = 0;
+  size_t keptOld = 0;
+  bool finished = false;
+  for (size_t cut = 0; !finished; ++cut, ++cuts) {
+    restoreAllFiles(offered);
+    ServiceStatus status{};
+    {
+      TradeGame game;
+      CHECK(game.service.loadExtrasTrade(shown) == ServiceStatus::Ok);
+      Storage.setWriteLimit(cut);
+      status = game.service.acceptExtrasTrade(shown);
+      finished = Storage.writableBytes(1) == 1;  // the card took everything: this was the last cut
+    }
+    const auto cutFiles = snapshotAllFiles();
+    if (cut % 97 == 0) {
+      for (size_t secondCut = 0; secondCut < 4000; secondCut += 211) {
+        restoreAllFiles(cutFiles);
+        {
+          Storage.setWriteLimit(secondCut);
+          TradeGame game;
+          pokemon::PokemonSnapshot snapshot{};
+          CHECK(game.service.loadSnapshot(snapshot) == ServiceStatus::Ok);
+        }
+        Storage.clearWriteLimit();
+        extrasStore.load();
+        (void)checkAfterReopening("second cut", cut);
+      }
+    }
+    restoreAllFiles(cutFiles);
+    const bool traded = checkAfterReopening("first cut", cut);
+    CHECK((status == ServiceStatus::Ok) == traded);  // the screen told the truth
+    if (!traded) ++keptOld;
+    if (failures > 20) return;
+  }
+  CHECK(keptOld > 0 && keptOld < cuts);
+  std::printf("  traders: %lu power cuts, %lu kept the old Pokemon, %lu have the new one, none mixed\n",
+              static_cast<unsigned long>(cuts), static_cast<unsigned long>(keptOld),
+              static_cast<unsigned long>(cuts - keptOld));
+  checkMainSave();
+}
+
 // Every switch this build has is off; the unused ones stay set.
 constexpr uint16_t ALL_FEATURES_OFF = static_cast<uint16_t>(0xFFFFU << pokemon::extras::FEATURE_COUNT);
 
@@ -1146,6 +1417,7 @@ void runExtrasOperations(const bool fixture) {
   runM4Operations(fixture);
   runM5Operations(fixture);
   runRivalOperations();
+  runTradeOperations();
 
   // Deleting the extras files changes nothing else.
   const auto withExtras = snapshotUpstreamFiles();

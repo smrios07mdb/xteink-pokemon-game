@@ -36,8 +36,9 @@ enum class Feature : uint8_t {
   PartySleepScreen = 7,
   OpenFromBooks = 8,  // the Pokemon button in the reader menus
   Rival = 9,
+  Traders = 10,
 };
-constexpr uint8_t FEATURE_COUNT = 10;
+constexpr uint8_t FEATURE_COUNT = 11;
 constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
 static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
 constexpr uint16_t featureBit(const Feature feature) {
@@ -141,6 +142,15 @@ struct ExtrasState {
 
   // Rival (appended in version 3). The highest point won, 0 = none yet.
   uint8_t rivalPointWon = 0;
+
+  // Traders (appended in version 4). An offer is held when
+  // tradeAskedRecordId != 0; every other field below the anchor is 0 without one.
+  uint32_t tradeMinuteAnchor = 0;  // lifetimeMinutes the wait for the next trader counts from; 0 = not started
+  uint32_t tradeAskedRecordId = 0;
+  uint16_t tradeAskedSpeciesId = 0;
+  uint16_t tradeOfferedSpeciesId = 0;
+  uint8_t tradeOfferedGender = 0;  // Gender
+  uint8_t tradePending = 0;        // 1 = the trade was agreed and may be half written
 
   bool operator==(const ExtrasState&) const = default;
 };

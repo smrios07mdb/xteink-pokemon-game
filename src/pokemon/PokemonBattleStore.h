@@ -29,6 +29,14 @@ class PokemonBattleStore {
   // needed to force a re-read).
   void load() const;
   const BattleRecordEntry* findEntry(uint32_t recordId) const;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // False when the files could not be read just now: findEntry() then finds
+  // nothing, which must not be taken for "no entry" (Extras traders).
+  bool isLoaded() const {
+    if (!loaded_) load();
+    return loaded_;
+  }
+#endif
   // Every stored entry (the non-empty, packed-at-the-front ones), ascending by recordId.
   std::span<const BattleRecordEntry> entries() const;
   // Inserts/replaces/removes an entry and rewrites the whole (inactive) file,

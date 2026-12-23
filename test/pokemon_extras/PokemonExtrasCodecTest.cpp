@@ -6,6 +6,7 @@
 #include "PokemonExtrasCodec.h"
 #include "PokemonExtrasV1Fixture.h"
 #include "PokemonExtrasV2Fixture.h"
+#include "PokemonExtrasV3Fixture.h"
 
 namespace {
 
@@ -87,6 +88,24 @@ ExtrasState populatedState() {
   s.questDoneMask = 0x03;
   s.questRewardedMask = 0x01;
   s.rivalPointWon = 3;
+  s.tradeMinuteAnchor = 0x00ABCDEFU;
+  s.tradeAskedRecordId = 321;
+  s.tradeAskedSpeciesId = 64;
+  s.tradeOfferedSpeciesId = 65;
+  s.tradeOfferedGender = 1;
+  s.tradePending = 1;
+  return s;
+}
+
+// populatedState() as a build before version 4 knew it.
+ExtrasState populatedStateBeforeTraders() {
+  ExtrasState s = populatedState();
+  s.tradeMinuteAnchor = 0;
+  s.tradeAskedRecordId = 0;
+  s.tradeAskedSpeciesId = 0;
+  s.tradeOfferedSpeciesId = 0;
+  s.tradeOfferedGender = 0;
+  s.tradePending = 0;
   return s;
 }
 
@@ -95,10 +114,12 @@ void layoutConstantsAddUp() {
   CHECK(EXTRAS_FILE_V1_BYTES == 989);
   CHECK(EXTRAS_PAYLOAD_V2_BYTES == 975);
   CHECK(EXTRAS_PAYLOAD_V3_BYTES == 976);
-  CHECK(EXTRAS_FILE_BYTES == 991);
+  CHECK(EXTRAS_PAYLOAD_V4_BYTES == 990);
+  CHECK(EXTRAS_FILE_BYTES == 1005);
   CHECK(extrasPayloadBytes(1) == 974);
   CHECK(extrasPayloadBytes(2) == 975);
-  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 976);
+  CHECK(extrasPayloadBytes(3) == 976);
+  CHECK(extrasPayloadBytes(EXTRAS_STORE_VERSION) == 990);
   CHECK(extrasPayloadBytes(0) == 0 && extrasPayloadBytes(EXTRAS_STORE_VERSION + 1) == 0);
   CHECK(EXTRAS_FILE_BYTES <= EXTRAS_FILE_READ_MAX_BYTES);
 }
@@ -135,8 +156,8 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(encodeExtrasFile(state, 0x0A0B0C0DU, bytes));
   const uint8_t* b = bytes.data();
   CHECK(std::memcmp(b, "PKEX", 4) == 0);
-  CHECK(b[4] == 3);
-  CHECK(read16(b, 5) == 976);
+  CHECK(b[4] == 4);
+  CHECK(read16(b, 5) == 990);
   CHECK(read32(b, 7) == 0x0A0B0C0DU);
 
   const size_t p = EXTRAS_HEADER_BYTES;
@@ -174,6 +195,11 @@ void headerAndFieldOffsetsArePinned() {
   CHECK(b[p + 973] == 0x01);                     // questRewardedMask
   CHECK(b[p + 974] == 0x5A);                     // featureMask, high byte (version 2)
   CHECK(b[p + 975] == 3);                        // rivalPointWon (version 3)
+  CHECK(read32(b, p + 976) == 0x00ABCDEFU);      // tradeMinuteAnchor (version 4)
+  CHECK(read32(b, p + 980) == 321);              // tradeAskedRecordId
+  CHECK(read16(b, p + 984) == 64);               // tradeAskedSpeciesId
+  CHECK(read16(b, p + 986) == 65);               // tradeOfferedSpeciesId
+  CHECK(b[p + 988] == 1 && b[p + 989] == 1);     // tradeOfferedGender, tradePending
 }
 
 // A file the version 1 build wrote: every value and switch comes back, and the
@@ -182,7 +208,7 @@ void aVersion1FileKeepsEveryValueAndSwitch() {
   CHECK(EXTRAS_V1_FIXTURE[4] == 1);
   CHECK(sizeof(EXTRAS_V1_FIXTURE) == EXTRAS_FILE_V1_BYTES);
 
-  ExtrasState expected = populatedState();
+  ExtrasState expected = populatedStateBeforeTraders();
   expected.featureMask = 0xFFA5;  // the file's 0xA5, then eight new switches On
   expected.rivalPointWon = 0;     // not in the file
   ExtrasState decoded{};
@@ -202,12 +228,22 @@ void aVersion1FileKeepsEveryValueAndSwitch() {
 // A file the version 2 build wrote: everything comes back, no rival battle won.
 void aVersion2FileKeepsEveryValueAndSwitch() {
   CHECK(EXTRAS_V2_FIXTURE[4] == 2);
-  ExtrasState expected = populatedState();
+  ExtrasState expected = populatedStateBeforeTraders();
   expected.rivalPointWon = 0;
   ExtrasState decoded{};
   uint32_t sequence = 0;
   CHECK(decodeExtrasFile(EXTRAS_V2_FIXTURE, sizeof(EXTRAS_V2_FIXTURE), decoded, sequence) == DecodeStatus::Ok);
   CHECK(decoded == expected);
+  CHECK(sequence == 7);
+}
+
+// A file the version 3 build wrote: everything comes back, no trader yet.
+void aVersion3FileKeepsEveryValueAndSwitch() {
+  CHECK(EXTRAS_V3_FIXTURE[4] == 3);
+  ExtrasState decoded{};
+  uint32_t sequence = 0;
+  CHECK(decodeExtrasFile(EXTRAS_V3_FIXTURE, sizeof(EXTRAS_V3_FIXTURE), decoded, sequence) == DecodeStatus::Ok);
+  CHECK(decoded == populatedStateBeforeTraders());
   CHECK(sequence == 7);
 }
 
@@ -236,7 +272,7 @@ void unusedSwitchesAreStoredOn() {
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(state, 1, bytes));
   CHECK(bytes[EXTRAS_HEADER_BYTES] == 0x00);
-  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xFC);  // switches 8 and 9 are off; 10-15 are unused
+  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xF8);  // switches 8 to 10 are off; 11-15 are unused
 }
 
 void encodeRejectsZeroSequenceAndInvalidState() {
@@ -353,7 +389,8 @@ void aKnownVersionWithTheWrongPayloadLengthIsRejected() {
   std::vector<uint8_t> current(bytes.begin(), bytes.end() - EXTRAS_CRC_BYTES);
   std::vector<uint8_t> version1(EXTRAS_V1_FIXTURE, EXTRAS_V1_FIXTURE + sizeof(EXTRAS_V1_FIXTURE) - EXTRAS_CRC_BYTES);
   std::vector<uint8_t> version2(EXTRAS_V2_FIXTURE, EXTRAS_V2_FIXTURE + sizeof(EXTRAS_V2_FIXTURE) - EXTRAS_CRC_BYTES);
-  for (std::vector<uint8_t> file : {current, version1, version2}) {
+  std::vector<uint8_t> version3(EXTRAS_V3_FIXTURE, EXTRAS_V3_FIXTURE + sizeof(EXTRAS_V3_FIXTURE) - EXTRAS_CRC_BYTES);
+  for (std::vector<uint8_t> file : {current, version1, version2, version3}) {
     write16(file.data(), 5, static_cast<uint16_t>(read16(file.data(), 5) + 2));
     file.push_back(0);
     file.push_back(0);
@@ -385,6 +422,7 @@ int main() {
   headerAndFieldOffsetsArePinned();
   aVersion1FileKeepsEveryValueAndSwitch();
   aVersion2FileKeepsEveryValueAndSwitch();
+  aVersion3FileKeepsEveryValueAndSwitch();
   everyVersion1SwitchByteIsKept();
   unusedSwitchesAreStoredOn();
   encodeRejectsZeroSequenceAndInvalidState();

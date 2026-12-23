@@ -36,10 +36,17 @@ uint32_t deviceRandomBelow(void*, const uint32_t upperExclusive) {
 }  // namespace
 
 ServiceStatus PokemonService::prepareStore() {
-  if (store_.isReady()) return store_.recordCount() == 0 ? ServiceStatus::Empty : ServiceStatus::Ok;
+  const auto readyStatus = [this] {
+    if (store_.recordCount() == 0) return ServiceStatus::Empty;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    settleExtrasPendingTrade();  // before anything reads or changes the traded record
+#endif
+    return ServiceStatus::Ok;
+  };
+  if (store_.isReady()) return readyStatus();
   switch (store_.begin()) {
     case StoreBeginResult::Ready:
-      return store_.recordCount() == 0 ? ServiceStatus::Empty : ServiceStatus::Ok;
+      return readyStatus();
     case StoreBeginResult::Empty:
       return ServiceStatus::Empty;
     case StoreBeginResult::Corrupt:
@@ -312,6 +319,8 @@ ServiceStatus PokemonService::loadDashboardSnapshot(PokemonDashboardSnapshot& ou
   // Read from both files; DashboardNotice is never set for the extras ones (SAVE-SAFETY R2).
   output.waiting = static_cast<extras::WaitingSet>(extras::waitingInSave(state) |
                                                    extras::waitingInExtras(devicePokemonExtrasStore().state()));
+  extras::TradeOffer trade{};
+  if (peekExtrasTrade(state, trade) == ServiceStatus::Ok) output.waiting |= extras::waitingBit(extras::Waiting::Trade);
   if (extrasRivalPoint(state) != 0) output.waiting |= extras::waitingBit(extras::Waiting::Rival);
 #endif
   return ServiceStatus::Ok;
