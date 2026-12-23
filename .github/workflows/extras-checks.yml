@@ -1,8 +1,13 @@
 name: Extras checks
 
-# docs/extras/SAVE-SAFETY.md: the extras tests (R10 compat test included) and
-# one flag-off simulator build (R11) on every PR into `extras` and every push
-# to it. Builds no firmware and publishes nothing.
+# On every PR into `extras` and every push to it:
+#   extras-tests        every Pokemon host test (R10 compat test included)
+#   simulator-smoke     the Extras simulator, reader and Pokemon smoke routes
+#   firmware            the real X4 Pro firmware and its size gate
+#   flag-off-simulator  proof that a flag-off build has no extras code (R11)
+# R10 and R11 are in docs/extras/SAVE-SAFETY.md. A push to `extras` also leaves
+# the firmware as a run artifact (docs/extras/FLASH-LIST.md). Nothing here
+# makes a release, and nothing here can reach a device.
 on:
   pull_request:
     branches: [extras]
@@ -29,36 +34,204 @@ jobs:
       - name: Configure host tests
         run: cmake -S test -B build-tests -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build extras tests
-        run: >
-          cmake --build build-tests -j "$(nproc)" --target
-          PokemonExtrasTest PokemonExtrasCodecTest PokemonExtrasRulesTest PokemonExtrasLayoutTest
-          PokemonExtrasEggsTest PokemonExtrasQuestsTest
-          PokemonExtrasKindleTest PokemonExtrasBossTest PokemonExtrasPostGameTest
-          PokemonExtrasWaitingTest PokemonExtrasRivalTest PokemonExtrasTradeTest PokemonExtrasSafariTest PokemonDrawerButtonTest
-          PokemonExtrasAwardsTest
-          PokemonExtrasStoreTest PokemonExtrasCompatTest
-
-      - name: Run extras tests
+      # Asks CMake for the targets, so a new Pokemon test runs without an edit here.
+      - name: Build every Pokémon host test
         run: |
           set -euo pipefail
-          build-tests/pokemon_extras/PokemonExtrasTest
-          build-tests/pokemon_extras/PokemonExtrasCodecTest
-          build-tests/pokemon_extras/PokemonExtrasRulesTest
-          build-tests/pokemon_extras/PokemonExtrasLayoutTest
-          build-tests/pokemon_extras/PokemonExtrasEggsTest
-          build-tests/pokemon_extras/PokemonExtrasQuestsTest
-          build-tests/pokemon_extras/PokemonExtrasKindleTest
-          build-tests/pokemon_extras/PokemonExtrasBossTest
-          build-tests/pokemon_extras/PokemonExtrasPostGameTest
-          build-tests/pokemon_extras/PokemonExtrasWaitingTest
-          build-tests/pokemon_extras/PokemonExtrasRivalTest
-          build-tests/pokemon_extras/PokemonExtrasTradeTest
-          build-tests/pokemon_extras/PokemonExtrasSafariTest
-          build-tests/pokemon_extras/PokemonExtrasAwardsTest
-          build-tests/reader_drawer_model/PokemonDrawerButtonTest
-          build-tests/pokemon_extras_store/PokemonExtrasStoreTest
-          build-tests/pokemon_extras_compat/PokemonExtrasCompatTest
+          cmake --build build-tests --target help \
+            | sed -E 's/^\.\.\. //; s/[: ].*$//' \
+            | grep -E '^(Pokemon[A-Za-z0-9_]*|ReaderDrawerModelTest)$' \
+            | sort -u > pokemon-targets.txt
+          # PokemonDrawerButtonTest already matches the prefix; make sure both drawer tests stay.
+          grep -qx PokemonDrawerButtonTest pokemon-targets.txt
+          grep -qx ReaderDrawerModelTest pokemon-targets.txt
+          mapfile -t targets < pokemon-targets.txt
+          echo "${#targets[@]} targets"
+          cmake --build build-tests -j "$(nproc)" --target "${targets[@]}"
+
+      - name: Run every Pokémon host test
+        run: |
+          set -euo pipefail
+          # Skipped by name:
+          #   PokemonArtPackTest    packages the art pack, which is not in git
+          #   PokemonEffectArtTest  draws art with PIL
+          skip='PokemonArtPackTest|PokemonEffectArtTest'
+          failed=()
+          count=0
+          # Every built target except helpers that are not tests (PokemonExtrasGateDump).
+          while read -r name; do
+            program=$(find build-tests -type f -name "$name" -perm -u+x -print -quit)
+            count=$((count + 1))
+            echo "::group::$name"
+            if [ -z "$program" ] || ! (cd "$(dirname "$program")" && "./$name" < /dev/null); then
+              failed+=("$name")
+            fi
+            echo "::endgroup::"
+            skip+="|$name"
+          done < <(grep -E 'Test$' pokemon-targets.txt)
+          # What is left in ctest under the same prefix: the Python tests, which have no target.
+          ctest --test-dir build-tests -R '^Pokemon' -E "^($skip)\$" \
+            --output-on-failure --no-tests=error || failed+=("ctest (see above)")
+          if [ "${#failed[@]}" -gt 0 ]; then
+            printf '::error::Failed: %s\n' "${failed[@]}"
+            exit 1
+          fi
+          echo "All $count test programs and the ctest scripts passed."
+
+  simulator-smoke:
+    runs-on: ubuntu-latest
+    env:
+      ART_URL: https://github.com/thebitsworld/xteink-pokemon-game/releases/download/v2.19.1/xteink-pokemon-sd-card-assets.zip
+      ART_SHA256: 6b6b2581df0a054dc90745ba2ae299ce79cba0ae2ba74d61953d420796db0069
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Install simulator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libsdl2-dev libexpat1-dev zlib1g-dev libssl-dev libwolfssl-dev
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ runner.os }}-platformio-py3.14-core6.1.19-extras-simulator-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO Core
+        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+
+      # The art is upstream's public release file. It is pinned by checksum and
+      # cached, never committed. For new art, change both values.
+      - name: Cache the Pokémon art pack
+        uses: actions/cache@v4
+        with:
+          path: ~/pokemon-art
+          key: pokemon-art-${{ env.ART_SHA256 }}
+
+      - name: Get the Pokémon art pack
+        run: |
+          set -euo pipefail
+          mkdir -p ~/pokemon-art fs_
+          zip=~/pokemon-art/xteink-pokemon-sd-card-assets.zip
+          if ! echo "$ART_SHA256  $zip" | sha256sum --check --status; then
+            curl -fsSL --retry 3 -o "$zip" "$ART_URL"
+            echo "$ART_SHA256  $zip" | sha256sum --check
+          fi
+          unzip -q "$zip" 'pokemon/*' -d fs_
+
+      - name: Build pokemon-x4-pro-simulator
+        id: build
+        run: pio run -e pokemon-x4-pro-simulator
+
+      - name: Smoke test, default route
+        run: python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator
+
+      - name: Smoke test, Pokémon route
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator --pokemon
+
+  # Same steps as build-x4-pro in release.yml. Keep the two in step.
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          # Do not cache PlatformIO's Python virtual environment. It is tied to
+          # the runner's Python and can become invalid when restored elsewhere.
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ runner.os }}-platformio-py3.14-core6.1.19-extras-firmware-${{ hashFiles('platformio.ini', 'platformio.local.example.ini') }}
+
+      - name: Install PlatformIO Core
+        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+
+      - name: Pin pioarduino core inside the platform penv
+        env:
+          PIO_ENV: pokemon-x4-pro
+        run: |
+          set -euo pipefail
+          # custom_sdkconfig runs a nested `pio run` from ~/.platformio/penv.
+          # Keep that core on the same version as the outer core.
+          # See https://github.com/pioarduino/platform-espressif32/issues/529
+          pio pkg install -e "$PIO_ENV"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+
+      # No CROSSINK_RELEASE_VERSION: About then shows <version>-dev+extras.
+      - name: Build pokemon-x4-pro firmware
+        run: pio run -e pokemon-x4-pro
+
+      - name: Check size and write the summary
+        id: size
+        env:
+          SLOT_BYTES: 6553600 # app0 and app1 in partitions.csv
+          MAX_PERCENT: 99
+        run: |
+          set -euo pipefail
+          cd .pio/build/pokemon-x4-pro
+          test -s firmware-x4-pro.bin
+          sha256sum firmware-x4-pro.bin | tee firmware-x4-pro.bin.sha256
+          size=$(stat -c %s firmware-x4-pro.bin)
+          percent=$(awk -v s="$size" -v m="$SLOT_BYTES" 'BEGIN { printf "%.2f", s * 100 / m }')
+          # The same short SHA that About shows on the reader.
+          short_sha=$(git rev-parse --short HEAD)
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### X4 Pro firmware, commit $short_sha"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Size | $size bytes |"
+            echo "| Share of the $SLOT_BYTES-byte slot | $percent% (limit $MAX_PERCENT%) |"
+            echo "| Free | $((SLOT_BYTES - size)) bytes |"
+            echo "| SHA-256 | \`$(cut -d' ' -f1 firmware-x4-pro.bin.sha256)\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ $((size * 100)) -gt $((SLOT_BYTES * MAX_PERCENT)) ]; then
+            echo "::error::Firmware is $size bytes, $percent% of the slot. The limit is $MAX_PERCENT%."
+            exit 1
+          fi
+
+      - name: Upload the firmware
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/extras' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: extras-${{ steps.size.outputs.short_sha }}
+          path: |
+            .pio/build/pokemon-x4-pro/firmware-x4-pro.bin
+            .pio/build/pokemon-x4-pro/firmware-x4-pro.bin.sha256
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true # a re-run of the same commit replaces its file
 
   flag-off-simulator:
     runs-on: ubuntu-latest
