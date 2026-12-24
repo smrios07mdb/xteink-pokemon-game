@@ -28,6 +28,9 @@ constexpr const char* SAVE_DIRECTORY = "/.crosspoint";
 // Holds a copy while it is being made, and an old one while it is deleted. A
 // power cut can leave it behind; the next copy clears it.
 constexpr const char* UNFINISHED_PATH = "/.crosspoint-backups/unfinished";
+// Is there from before a restore writes its first file until one succeeds, so the
+// game's files may be a mix. Holds the folder name of the game from before.
+constexpr const char* RESTORING_PATH = "/.crosspoint-backups/restoring.txt";
 constexpr size_t CHUNK_BYTES = 512;
 constexpr size_t NAME_BYTES = 256;
 constexpr size_t VERSION_MAX_CHARS = 48;
@@ -141,6 +144,48 @@ bool hasMainSave(const std::vector<std::string>& names) {
                      [](const std::string& name) { return name == "pokemon-a.bin" || name == "pokemon-b.bin"; });
 }
 
+bool listUsableCopy(const std::string& folder, std::vector<std::string>& names) {
+  names.clear();
+  return stampOf(folder.c_str()) != 0 && listSaveFiles(pathIn(SAVE_COPY_ROOT, folder.c_str()).c_str(), names) &&
+         hasMainSave(names);
+}
+
+// Whether every file can be read to its end.
+bool canReadFiles(const std::string& directory, const std::vector<std::string>& names) {
+  const std::unique_ptr<uint8_t[]> chunk(new (std::nothrow) uint8_t[CHUNK_BYTES]);
+  if (!chunk) return false;
+  return std::all_of(names.begin(), names.end(), [&](const std::string& name) {
+    FsFile file = Storage.open(pathIn(directory.c_str(), name.c_str()).c_str(), O_RDONLY);
+    if (!file) return false;
+    for (uint64_t left = file.fileSize64(); left > 0;) {
+      const size_t count = static_cast<size_t>(std::min<uint64_t>(left, CHUNK_BYTES));
+      if (!readExact(file, chunk.get(), count)) return false;
+      left -= count;
+    }
+    return true;
+  });
+}
+
+// The copy of the game from before a restore that did not finish. Empty when
+// there was none, or that copy is gone.
+std::string gameBeforeFailedRestore() {
+  if (!Storage.exists(RESTORING_PATH)) return {};
+  FsFile file = Storage.open(RESTORING_PATH, O_RDONLY);
+  char text[NAME_BYTES];
+  const uint64_t size = file ? file.fileSize64() : 0;
+  if (size == 0 || size >= sizeof(text) || !readExact(file, reinterpret_cast<uint8_t*>(text), size)) return {};
+  file.close();
+  std::string folder(text, size);
+  std::vector<std::string> names;
+  return listUsableCopy(folder, names) ? folder : std::string();
+}
+
+bool noteRestoring(const std::string& folder) {
+  FsFile file = Storage.open(RESTORING_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+  if (!file || file.write(folder.data(), folder.size()) != folder.size() || !file.sync() || !file.close()) return false;
+  return gameBeforeFailedRestore() == folder;
+}
+
 bool clearUnfinished() { return !Storage.exists(UNFINISHED_PATH) || Storage.removeDir(UNFINISHED_PATH); }
 
 // "<yyyymmdd-hhmm>-<version>", with a higher number than every copy on the card.
@@ -175,8 +220,10 @@ bool nextFolderName(const SaveCopyTime* now, const char* version, std::string& o
   return true;
 }
 
-// Never deletes the folder `keep`, which may be null.
+// Never deletes the folder `keep`, which may be null, or the game from before a
+// failed restore.
 void deleteOldCopies(const char* keep) {
+  const std::string before = gameBeforeFailedRestore();
   while (true) {
     int count = 0;
     uint64_t oldest = 0;
@@ -185,7 +232,7 @@ void deleteOldCopies(const char* keep) {
           const uint64_t stamp = isDirectory ? stampOf(name) : 0;
           if (stamp == 0) return true;
           ++count;
-          if (keep != nullptr && std::strcmp(name, keep) == 0) return true;
+          if ((keep != nullptr && std::strcmp(name, keep) == 0) || before == name) return true;
           if (oldestName.empty() || stamp < oldest) {
             oldest = stamp;
             oldestName = name;
@@ -253,6 +300,30 @@ SaveCopy describeCopy(const char* folder, const uint64_t stamp) {
   return copy;
 }
 
+// The newest copy, when the game's files are the same as in it. Restoring again
+// after a failure then takes no new place among the copies.
+std::string copyOfCurrentGame() {
+  std::vector<SaveCopy> copies;
+  std::vector<std::string> files;
+  std::vector<std::string> copied;
+  if (!listPokemonSaveCopies(copies) || copies.empty() || !Storage.exists(SAVE_DIRECTORY) ||
+      !listSaveFiles(SAVE_DIRECTORY, files) || !listUsableCopy(copies.front().folder, copied)) {
+    return {};
+  }
+  std::sort(files.begin(), files.end());
+  std::sort(copied.begin(), copied.end());
+  const std::unique_ptr<uint8_t[]> chunks(new (std::nothrow) uint8_t[CHUNK_BYTES * 2]);
+  if (!chunks || files != copied) return {};
+  const std::string directory = pathIn(SAVE_COPY_ROOT, copies.front().folder.c_str());
+  for (const std::string& name : files) {
+    if (!sameContents(pathIn(SAVE_DIRECTORY, name.c_str()), pathIn(directory.c_str(), name.c_str()), chunks.get(),
+                      chunks.get() + CHUNK_BYTES)) {
+      return {};
+    }
+  }
+  return copies.front().folder;
+}
+
 }  // namespace
 
 bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
@@ -280,17 +351,31 @@ SaveRestoreReport restorePokemonSave(const std::string& folder, const SaveCopyTi
   SaveRestoreReport report;
   const std::string source = pathIn(SAVE_COPY_ROOT, folder.c_str());
   std::vector<std::string> files;
-  if (stampOf(folder.c_str()) == 0 || !listSaveFiles(source.c_str(), files) || !hasMainSave(files)) {
+  if (!listUsableCopy(folder, files) || !canReadFiles(source, files)) {
     LOG_ERR("PokemonSaveCopy", "Cannot restore %s", folder.c_str());
     report.result = SaveRestoreResult::CopyUnusable;
     return report;
   }
   std::vector<std::string> current;
-  if (!makeCopy(now, version, folder.c_str(), report.currentGame) || !Storage.ensureDirectoryExists(SAVE_DIRECTORY) ||
-      !listSaveFiles(SAVE_DIRECTORY, current)) {
+  std::string saved = copyOfCurrentGame();
+  if ((saved.empty() && !makeCopy(now, version, folder.c_str(), saved)) ||
+      !Storage.ensureDirectoryExists(SAVE_DIRECTORY) || !listSaveFiles(SAVE_DIRECTORY, current)) {
     report.result = SaveRestoreResult::CurrentGameNotSaved;
     return report;
   }
+  // After a failed restore the current files may be a mix: the game to go back to
+  // is still the one from before the first try.
+  std::string before = gameBeforeFailedRestore();
+  if (before.empty() && !saved.empty()) {
+    if (!noteRestoring(saved)) {
+      LOG_ERR("PokemonSaveCopy", "Could not write %s", RESTORING_PATH);
+      Storage.remove(RESTORING_PATH);
+      report.result = SaveRestoreResult::CurrentGameNotSaved;
+      return report;
+    }
+    before = std::move(saved);
+  }
+  if (!before.empty()) report.gameBefore = describeCopy(before.c_str(), stampOf(before.c_str()));
 
   report.result = SaveRestoreResult::FileFailed;
   if (!copyFiles(source.c_str(), SAVE_DIRECTORY, files, report.failedFile)) return report;
@@ -305,6 +390,9 @@ SaveRestoreReport restorePokemonSave(const std::string& folder, const SaveCopyTi
     }
   }
   LOG_INF("PokemonSaveCopy", "Restored %u files from %s", static_cast<unsigned>(files.size()), folder.c_str());
+  if (Storage.exists(RESTORING_PATH) && !Storage.remove(RESTORING_PATH)) {
+    LOG_ERR("PokemonSaveCopy", "Could not delete %s", RESTORING_PATH);
+  }
   report.result = SaveRestoreResult::Restored;
   return report;
 }

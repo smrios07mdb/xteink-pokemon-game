@@ -56,14 +56,21 @@ enum class SaveRestoreResult : uint8_t {
 
 struct SaveRestoreReport {
   SaveRestoreResult result = SaveRestoreResult::CopyUnusable;
-  std::string failedFile;   // for FileFailed
-  std::string currentGame;  // folder of the copy made first; empty when there was no game
+  std::string failedFile;  // for FileFailed
+  // The copy of the game from before, for Restored and FileFailed. After failed
+  // tries it is the one from before the first of them. No folder: there was no game.
+  SaveCopy gameBefore;
 };
 
 // Puts the game back as it is in the copy `folder`. Copies the current game first,
 // as copyPokemonSave() does but without ever deleting `folder`. Then writes each
 // file of the copy over the game's own, compares it, and removes the game's other
 // pokemon-*.bin files. Stops at the first file that fails.
+//
+// After a failure the game's files are a mix. A note on the card then names the
+// copy of the game from before, and no copy routine deletes that copy until a
+// restore succeeds. No new copy is made when the newest one already has the same
+// files.
 //
 // The running game still holds the old save in memory and would write it back:
 // restart after Restored and after FileFailed.

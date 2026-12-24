@@ -129,6 +129,7 @@ It saves the current game as a new copy first, then restarts. If that does not w
    uses the newest file it finds, so a file left behind could win over the copy.
    `rm "$SD"/.crosspoint/pokemon-*.bin`
    `cp "$COPY"/pokemon-*.bin "$SD/.crosspoint/"`
+   `rm -f "$SD/.crosspoint-backups/restoring.txt"` (the note of a failed restore on the reader)
 6. Eject the card, put it back and open Pokémon.
 
 If the clock was not set, a folder starts with a number like `00000000-0001`. A higher number is always a

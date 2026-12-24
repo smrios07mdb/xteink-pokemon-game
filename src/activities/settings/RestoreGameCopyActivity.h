@@ -44,7 +44,7 @@ class RestoreGameCopyActivity final : public Activity {
   std::vector<Row> rows;
   bool listFailed = false;
   bool restartNeeded = false;
-  bool ignoreNextConfirmRelease = true;
+  bool ignoreNextConfirmRelease = false;
   std::string errorMessage;
 
   freeink::ui::GfxRendererTarget uiTarget;

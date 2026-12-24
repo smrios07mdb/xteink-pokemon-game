@@ -48,11 +48,17 @@ version. One made without a clock shows its number instead of a date.
    and B file, so one left behind could win over the copy. They are in the copy made in step 2.
 5. The reader restarts, because the running game still holds the old save in memory.
 
-If a file fails, the screen names it and says that the game from before is the newest copy in the list. Every
-way out of that screen restarts. The same is true after a power cut halfway: the newest copy is the game from
-before.
+If a file fails, the screen names it, says which copy is the game from before, and asks to restore that one.
+Every way out of that screen restarts.
 
-A copy that cannot be read, or has no main save, is refused before anything is written. Reading stats and
+The game's files are then a mix of old and restored ones. `/.crosspoint-backups/restoring.txt` is written before
+the first file and holds the folder name of the game from before. While it is there, that copy is never deleted,
+also not by a copy before an update, and another failure still names it. A restore that succeeds removes the
+note. A power cut halfway leaves it too. Restoring again without playing in between makes no new copy when the
+newest one already has the same files, so the mix takes one of the five places, however often it fails.
+
+Every file of the copy is read once first. A copy that cannot be read to its end, or has no main save, is
+refused before anything is written. Reading stats and
 sync files are never opened.
 
 It can also be done on the Mac: [FLASH-LIST](../FLASH-LIST.md), "Going back to a copy of the game".

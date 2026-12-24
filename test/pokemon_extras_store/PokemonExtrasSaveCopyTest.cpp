@@ -306,7 +306,7 @@ void aRestoredGameIsIdentical() {
   const SaveRestoreReport report = restorePokemonSave(NOW_FOLDER, &LATER, VERSION);
   CHECK(report.result == SaveRestoreResult::Restored);
   CHECK(report.failedFile.empty());
-  CHECK(report.currentGame == LATER_FOLDER);
+  CHECK(report.gameBefore.folder == LATER_FOLDER);
   CHECK(liveGame() == old);
   CHECK(gameIn(LATER_FOLDER) == current);  // the current game was copied first
   CHECK(gameIn(NOW_FOLDER) == old);
@@ -361,7 +361,7 @@ void aCopyWithoutTheExtrasFileRestores() {
     const auto copies = copyFolders();
     const SaveRestoreReport report = restorePokemonSave(NOW_FOLDER, &LATER, VERSION);
     CHECK(report.result == SaveRestoreResult::Restored);
-    CHECK(report.currentGame.empty());
+    CHECK(report.gameBefore.folder.empty());
     CHECK(liveGame() == old);
     CHECK(copyFolders() == copies);
   }
@@ -387,7 +387,7 @@ void checkFailedFile(const std::string& name, Fail&& fail) {
   const SaveRestoreReport report = restorePokemonSave(NOW_FOLDER, &LATER, VERSION);
   CHECK(report.result == SaveRestoreResult::FileFailed);
   CHECK(report.failedFile == name);
-  CHECK(report.currentGame == LATER_FOLDER);
+  CHECK(report.gameBefore.folder == LATER_FOLDER);
   auto fresh = gameIn(LATER_FOLDER);
   CHECK(fresh.size() == current);
   CHECK(fresh.erase("pokemon-new-a.bin") == 1);
@@ -409,7 +409,7 @@ void aFailedFileIsReported() {
   checkFailedFile("pokemon-moves-b.bin", [] { Storage.setCorruptNextWrite("/.crosspoint/pokemon-moves-b.bin", 700); });
   // The card is full right after the current game was copied.
   checkFailedFile("pokemon-a.bin", [] {
-    size_t bytes = 0;
+    size_t bytes = LATER_FOLDER.size();  // the note of a restore under way
     for (const auto& file : Storage.files()) {
       if (file.first.rfind("/.crosspoint/pokemon-", 0) == 0 && file.first.ends_with(".bin"))
         bytes += file.second.size();
@@ -418,6 +418,69 @@ void aFailedFileIsReported() {
   });
   // The file that is not in the copy cannot be taken away.
   checkFailedFile("pokemon-new-a.bin", [] { Storage.setFailRemove(true); });
+}
+
+// The game from before the first try stays, is the one named, and brings the game
+// back, however often a restore fails.
+void failedRestoresInARowKeepTheGameFromBefore() {
+  const std::string note = ROOT + "restoring.txt";
+  setUpCard();
+  for (int day = 1; day <= 5; ++day) {
+    const SaveCopyTime time{2026, 12, static_cast<uint8_t>(day), 8, 0};
+    CHECK(copyPokemonSave(&time, "2.1.0"));
+    playOn();
+    put(LIVE + "pokemon-a.bin", {static_cast<uint8_t>(day)});
+  }
+  const auto good = liveGame();
+  const std::string before = "20261223-0905-2.1.0";
+  std::set<std::string> afterTwo;
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    Storage.setCorruptNextWrite("/.crosspoint/pokemon-moves-b.bin", 700);
+    const SaveCopyTime time{2026, 12, static_cast<uint8_t>(23 + attempt), 9, 5};
+    const SaveRestoreReport report = restorePokemonSave("20261201-0800-2.1.0", &time, "2.1.0");
+    CHECK(report.result == SaveRestoreResult::FileFailed);
+    CHECK(report.gameBefore.folder == before);
+    CHECK(report.gameBefore.dated && report.gameBefore.time.day == 23);
+    CHECK(gameIn(before) == good);
+    CHECK(Storage.exists(note.c_str()));
+    // The mix is copied once, and then not again.
+    if (attempt == 1) afterTwo = copyFolders();
+    if (attempt > 1) CHECK(copyFolders() == afterTwo);
+  }
+
+  // Playing on and updating do not push it out either.
+  for (int day = 1; day <= 7; ++day) {
+    put(LIVE + "pokemon-a.bin", {static_cast<uint8_t>(day + 50)});
+    const SaveCopyTime time{2027, 1, static_cast<uint8_t>(day), 8, 0};
+    CHECK(copyPokemonSave(&time, "2.1.0"));
+    CHECK(copyFolders().size() == 5);
+    CHECK(gameIn(before) == good);
+  }
+
+  const SaveCopyTime last{2027, 1, 9, 9, 5};
+  const SaveRestoreReport report = restorePokemonSave(before, &last, "2.1.0");
+  CHECK(report.result == SaveRestoreResult::Restored);
+  CHECK(liveGame() == good);
+  CHECK(!Storage.exists(note.c_str()));
+
+  // Then the next failure is about a new game again.
+  playOn();
+  Storage.setCorruptNextWrite("/.crosspoint/pokemon-a.bin", 0);
+  const SaveCopyTime later{2027, 1, 10, 9, 5};
+  CHECK(restorePokemonSave(before, &later, "2.1.0").gameBefore.folder == "20270110-0905-2.1.0");
+}
+
+// A note that names no copy on the card is not believed.
+void aNoteWithoutItsCopyIsIgnored() {
+  for (const std::string& text :
+       {std::string("20260101-0000-gone"), std::string("../.crosspoint"), std::string(), std::string(400, 'x')}) {
+    setUpCard();
+    CHECK(copyPokemonSave(&NOW, VERSION));
+    playOn();
+    put(ROOT + "restoring.txt", Bytes(text.begin(), text.end()));
+    Storage.setCorruptNextWrite("/.crosspoint/pokemon-a.bin", 0);
+    CHECK(restorePokemonSave(NOW_FOLDER, &LATER, VERSION).gameBefore.folder == LATER_FOLDER);
+  }
 }
 
 void nothingChangesUnlessTheCurrentGameIsSaved() {
@@ -436,6 +499,7 @@ void nothingChangesUnlessTheCurrentGameIsSaved() {
   check([] { Storage.setFailDirectoryListing("/.crosspoint"); }, CurrentGameNotSaved);
   // A copy that is gone, unreadable, or would leave the game without a save.
   check([] { Storage.removeDir((ROOT + NOW_FOLDER).c_str()); }, CopyUnusable);
+  check([] { Storage.setFailRead(true); }, CopyUnusable);
   check([] { Storage.setFailDirectoryListing((ROOT + NOW_FOLDER).c_str()); }, CopyUnusable);
   check([] { Storage.setUnreadableName((ROOT + NOW_FOLDER + "/pokemon-moves-a.bin").c_str()); }, CopyUnusable);
   check(
@@ -457,6 +521,7 @@ void theRestoredCopyIsNeverDeleted() {
     CHECK(copyPokemonSave(&time, "2.1.0"));
     playOn();
   }
+  put(LIVE + "pokemon-a.bin", {5});  // not the same as in the newest copy
   // The oldest of five: the next oldest goes instead, and five are left.
   CHECK(restorePokemonSave("20261201-0800-2.1.0", &NOW, "2.1.0").result == SaveRestoreResult::Restored);
   CHECK(copyFolders() == (std::set<std::string>{"20261201-0800-2.1.0", "20261203-0800-2.1.0", "20261204-0800-2.1.0",
@@ -506,6 +571,8 @@ int main() {
   onlyGameFilesInTheCopyAreRestored();
   aCopyWithoutTheExtrasFileRestores();
   aFailedFileIsReported();
+  failedRestoresInARowKeepTheGameFromBefore();
+  aNoteWithoutItsCopyIsIgnored();
   nothingChangesUnlessTheCurrentGameIsSaved();
   theRestoredCopyIsNeverDeleted();
   theCopiesAreListedNewestFirst();

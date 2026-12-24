@@ -46,6 +46,8 @@ RestoreGameCopyActivity::RestoreGameCopyActivity(GfxRenderer& renderer, MappedIn
 
 void RestoreGameCopyActivity::onEnter() {
   Activity::onEnter();
+  // Only when the press that opened this screen is still down.
+  ignoreNextConfirmRelease = mappedInput.isPressed(MappedInputManager::Button::Confirm);
   loadRows();
   applySharedUiTheme(app, uiTarget);
   app.on(ACTION_ROW, &RestoreGameCopyActivity::onRowEvent, this);
@@ -113,7 +115,13 @@ void RestoreGameCopyActivity::restore(const std::string& folder) {
       std::snprintf(text, sizeof(text), tr(STR_POKEMON_RESTORE_FILE_FAILED), report.failedFile.c_str());
       errorMessage = text;
       errorMessage += ' ';
-      errorMessage += report.currentGame.empty() ? tr(STR_POKEMON_RESTORE_TRY_AGAIN) : tr(STR_POKEMON_RESTORE_GO_BACK);
+      if (report.gameBefore.folder.empty()) {
+        errorMessage += tr(STR_POKEMON_RESTORE_TRY_AGAIN);
+      } else {
+        char goBack[192];
+        std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK), copyLabel(report.gameBefore).c_str());
+        errorMessage += goBack;
+      }
     }
   }
   requestUpdateAndWait();
