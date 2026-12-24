@@ -74,6 +74,39 @@ test/pokemon_extras_compat/             proves the main save stays upstream-read
     `DailyReadingStats::summarize()`. Read them; never write them.
   - The pending-event queue holds 16 with 2 slots reserved (`PENDING_EVENT_PROMPT_RESERVE`).
 
+### Where extras screens live
+
+A screen's code goes in `src/activities/pokemon/extras/`, one file per feature area. The files hold
+member functions of `PokemonActivity`, each compiled only with `CROSSINK_POKEMON_EXTRAS`.
+`PokemonActivity.cpp` keeps one short call per hook, so two features can be built at once and
+upstream merges stay small.
+
+| File | Holds |
+|------|-------|
+| `PostGameScreens.cpp` | rematches, Battle Tower, and the trainer battle start the rival shares |
+| `AwardsScreens.cpp` | Awards list, new-awards message, Trainer Card box |
+| `ExtrasScreenHelpers.h` | names for `PokemonActivity.cpp`'s own helpers (`speciesName()`, `centered()`, ...) |
+
+Still in `PokemonActivity.cpp`, to move next: quests, day care, rival, trade, safari, extras settings,
+and the lines `refreshExtrasLine()` prepares. A new feature starts in its own file.
+
+To add a screen, add its value to `Screen` and its functions to `PokemonActivity.h`, then call them from:
+
+| Hook in `PokemonActivity.cpp` | What it decides |
+|-------------------------------|-----------------|
+| `isChoiceButtonScreen()`, `choiceColumns()` | buttons or a list, and how many columns |
+| `logicalCount()`, `listTop()` | how many rows, and where they start |
+| `buildRows()` | list row text (example: `awardRowText()`) |
+| `renderChoiceButtons()` | button text (example: `towerRowLabel()`) |
+| `renderFocused()` | anything drawn besides the rows (example: `renderAwardsMessage()`) |
+| `renderHeaderAndHints()` | the title (example: `awardsTitle()`) |
+| `activate()`, `goBack()`, `loop()` | confirm, Back, and taps outside the rows |
+| `refreshExtrasLine()` | data read once when the screen opens, never per frame |
+| `logicalCount()`, `renderMenuGrid()`, `activate()` | a new Menu button: count, label, tap |
+| `renderMenuPityBars()`, `trainerCardCells()`, `renderTrainerCard()` | lines under the Menu grid and on the Trainer Card |
+| `loadInitialScreen()`, `continueInitialScreen()` | messages when the game opens |
+| `challengeTeam()`, `setupGymOpponent()`, `finishTrainerBattle()`, `finishGymChallenge()` | a battle against an extras team |
+
 ## Budgets (X4 Pro)
 
 - **Flash:** upstream notes put `pokemon-x4-pro` at about 96.5% of 6,553,600 bytes, so roughly
