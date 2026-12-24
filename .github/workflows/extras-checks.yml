@@ -3,6 +3,7 @@ name: Extras checks
 # On every PR into `extras` and every push to it:
 #   extras-tests        every Pokemon host test (R10 compat test included)
 #   simulator-smoke     the Extras simulator, reader and Pokemon smoke routes
+#   extras-screens      a picture of every extras screen against the committed one
 #   firmware            the real X4 Pro firmware and its size gate
 #   flag-off-simulator  proof that a flag-off build has no extras code (R11)
 # R10 and R11 are in docs/extras/SAVE-SAFETY.md. A push to `extras` also leaves
@@ -21,6 +22,10 @@ permissions:
 concurrency:
   group: extras-checks-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  ART_URL: https://github.com/thebitsworld/xteink-pokemon-game/releases/download/v2.19.1/xteink-pokemon-sd-card-assets.zip
+  ART_SHA256: 6b6b2581df0a054dc90745ba2ae299ce79cba0ae2ba74d61953d420796db0069
 
 jobs:
   extras-tests:
@@ -80,9 +85,6 @@ jobs:
 
   simulator-smoke:
     runs-on: ubuntu-latest
-    env:
-      ART_URL: https://github.com/thebitsworld/xteink-pokemon-game/releases/download/v2.19.1/xteink-pokemon-sd-card-assets.zip
-      ART_SHA256: 6b6b2581df0a054dc90745ba2ae299ce79cba0ae2ba74d61953d420796db0069
     steps:
       - uses: actions/checkout@v6
         with:
@@ -143,6 +145,79 @@ jobs:
       - name: Smoke test, Pokémon route
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator --pokemon
+
+  # The same simulator again, so a smoke failure and a moved screen show apart.
+  extras-screens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Install simulator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libsdl2-dev libexpat1-dev zlib1g-dev libssl-dev libwolfssl-dev
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ runner.os }}-platformio-py3.14-core6.1.19-extras-simulator-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO Core
+        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+
+      # The art is upstream's public release file. It is pinned by checksum and
+      # cached, never committed. For new art, change both values.
+      - name: Cache the Pokémon art pack
+        uses: actions/cache@v4
+        with:
+          path: ~/pokemon-art
+          key: pokemon-art-${{ env.ART_SHA256 }}
+
+      - name: Get the Pokémon art pack
+        run: |
+          set -euo pipefail
+          mkdir -p ~/pokemon-art fs_
+          zip=~/pokemon-art/xteink-pokemon-sd-card-assets.zip
+          if ! echo "$ART_SHA256  $zip" | sha256sum --check --status; then
+            curl -fsSL --retry 3 -o "$zip" "$ART_URL"
+            echo "$ART_SHA256  $zip" | sha256sum --check
+          fi
+          unzip -q "$zip" 'pokemon/*' -d fs_
+
+      - name: Build pokemon-x4-pro-simulator
+        run: pio run -e pokemon-x4-pro-simulator
+
+      - name: Compare every extras screen with its picture
+        id: screens
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_RENDER_DRIVER: software
+        run: python3 scripts/extras/screens.py --check --no-build
+
+      # <screen>.diff.png is before, after and the changed pixels in red.
+      - name: Upload the diff pictures
+        if: ${{ failure() && steps.screens.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: extras-screens-diff
+          path: build/extras-screens/
+          if-no-files-found: error
+          retention-days: 14
 
   # Same steps as build-x4-pro in release.yml. Keep the two in step.
   firmware:

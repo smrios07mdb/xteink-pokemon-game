@@ -33,6 +33,7 @@
 #include "PokemonExtrasAwards.h"
 #include "PokemonExtrasBoss.h"
 #include "PokemonExtrasEggs.h"
+#include "PokemonExtrasFixtureSave.h"
 #include "PokemonExtrasKindle.h"
 #include "PokemonExtrasPostGame.h"
 #include "PokemonExtrasQuests.h"
@@ -147,29 +148,6 @@ void checkMainSave() {
   int slots = 0;
   for (const char* path : MAIN_SAVE_PATHS) slots += checkMainSaveSlot(path) ? 1 : 0;
   CHECK(slots > 0);
-}
-
-// The v11 fixture: a starter plus two catches, written by the unmodified store.
-void buildFixtureSave() {
-  pokemon::PokemonStore store;
-  CHECK(store.begin() == pokemon::StoreBeginResult::Empty);
-  pokemon::PokemonState state{};
-  const auto append = [&](const uint32_t recordId, const uint16_t speciesId, const pokemon::Origin origin) {
-    pokemon::PokemonRecord record{};
-    record.recordId = recordId;
-    record.totalXp = pokemon::xpRequired(5);
-    record.speciesId = speciesId;
-    record.caughtLevel = 5;
-    record.gender = pokemon::Gender::Female;
-    record.origin = origin;
-    CHECK(pokemon::markSpecies(state.seenSpecies, speciesId));
-    CHECK(pokemon::markSpecies(state.caughtSpecies, speciesId));
-    state.partyRecordIds[recordId - 1] = recordId;
-    CHECK(store.commit(state, pokemon::RecordMutation{recordId, record, pokemon::RecordMutationKind::Append}));
-  };
-  append(1, 25, pokemon::Origin::Starter);
-  append(2, 16, pokemon::Origin::Caught);
-  append(3, 19, pokemon::Origin::Caught);
 }
 
 bool loadSaveDirectory(const char* directory) {
@@ -1825,7 +1803,7 @@ int main() {
     CHECK(loadSaveDirectory(saveDirectory));
     std::printf("PokemonExtrasCompatTest: using the save in %s\n", saveDirectory);
   } else {
-    buildFixtureSave();
+    CHECK(buildPokemonFixtureSave());
   }
   if (checkOnly != nullptr && std::string(checkOnly) == "1") {
     checkMainSave();
