@@ -56,8 +56,9 @@ SEEDER_SOURCES = (
 SEEDER_INCLUDES = ("test/pokemon_store/stubs", "src", "lib", "lib/Pokemon", "lib/MemoryBudget", "test")
 SEEDER_DEFINES = ("CROSSINK_ENABLE_POKEMON=1", "CROSSINK_POKEMON_EXTRAS=1", "POKEMON_SERVICE_HOST_TEST=1")
 
-# Milliseconds. A mismatch is tried once more with everything SLOW times slower,
-# because a busy machine can run past a tap. A real change fails both times.
+# Milliseconds. A picture that differs or is missing is tried once more with
+# everything SLOW times slower, because a busy machine can run past a tap. A real
+# change fails both times. A crash, hang or logged error is never tried again.
 BOOT_MS = 3500
 STEP_MS = 900
 SHOT_MS = 700
@@ -269,8 +270,12 @@ def schedule(tour: Tour, shots: Path, scale: int) -> tuple[str, str, int]:
     return ";".join(inputs), ";".join(pictures), at
 
 
-def run_tour(name: str, seeder: Path, scale: int = 1) -> tuple[dict[str, Picture], str]:
-    """The tour's pictures, and what went wrong ("" when nothing did)."""
+class SimulatorFailure(Exception):
+    """The simulator crashed, hung or logged an error. Never tried again: a crash now and then is still a bug."""
+
+
+def run_tour(name: str, seeder: Path, scale: int = 1) -> dict[str, Picture]:
+    """The tour's pictures. One that was not taken is left out."""
     tour = TOURS[name]
     with tempfile.TemporaryDirectory(prefix=f"extras-screens-{name}-") as folder:
         work = Path(folder)
@@ -307,12 +312,16 @@ def run_tour(name: str, seeder: Path, scale: int = 1) -> tuple[dict[str, Picture
                     process.wait()
         text = log.read_text(errors="replace")
         OUTPUT.mkdir(parents=True, exist_ok=True)
-        (OUTPUT / f"{name}.log").write_text(text)
+        log_name = f"{name}.log" if scale == 1 else f"{name}.slow.log"
+        (OUTPUT / log_name).write_text(text)
         for pattern in (*CRASH_PATTERNS, *POKEMON_ART_ERROR_PATTERNS):
             if pattern in text:
-                return {}, f"the simulator logged: {pattern}"
-        if not sleeps and (stopped or process.returncode != 0):
-            return {}, f"the simulator {'hung' if stopped else f'ended with code {process.returncode}'}"
+                raise SimulatorFailure(f"the simulator logged: {pattern} (build/extras-screens/{log_name})")
+        if stopped and not sleeps:
+            raise SimulatorFailure(f"the simulator hung (build/extras-screens/{log_name})")
+        if not stopped and process.returncode != 0:
+            raise SimulatorFailure(
+                f"the simulator ended with code {process.returncode} (build/extras-screens/{log_name})")
         taken = {}
         for shot in tour.shots():
             path = shots / f"{shot}.bmp"
@@ -320,10 +329,10 @@ def run_tour(name: str, seeder: Path, scale: int = 1) -> tuple[dict[str, Picture
                 after_sleep = text.partition("Entering activity: Sleep")[2]
                 saved = re.findall(rf"Saved screenshot: \S*/({re.escape(shot)}\.\d+\.bmp)", after_sleep)
                 if not saved:
-                    return taken, f"no picture of {shot}"
+                    continue
                 path = shots / saved[-1]
             taken[shot] = read_bmp(path)
-        return taken, ""
+        return taken
 
 
 # --- Commands -----------------------------------------------------------------
@@ -336,12 +345,17 @@ def check(names: list[str], seeder: Path, jobs: int) -> int:
         """What differs, by picture."""
         wrong: dict[str, tuple[Picture | None, str]] = {}
         for scale in (1, SLOW):
-            taken, problem = run_tour(name, seeder, scale)
+            try:
+                taken = run_tour(name, seeder, scale)
+            except SimulatorFailure as failure:
+                return {shot: (None, str(failure)) for shot in TOURS[name].shots()}
+            if scale == SLOW:
+                print(f"  retried  {name}, slower: {', '.join(wrong)} differed or was missing")
             wrong = {}
             for shot in TOURS[name].shots():
                 golden = GOLDEN / f"{shot}.png"
                 if shot not in taken:
-                    wrong[shot] = (None, problem)
+                    wrong[shot] = (None, "no picture was taken")
                 elif not golden.exists():
                     wrong[shot] = (taken[shot], "has no committed picture; run --update")
                 elif read_png(golden) != taken[shot]:
@@ -372,7 +386,7 @@ def check(names: list[str], seeder: Path, jobs: int) -> int:
                 failed.append(path.stem)
                 print(f"  WRONG    {path.stem}: no tour takes this picture; run --update")
     if failed:
-        print(f"{len(failed)} of the extras screens differ. If the change is meant, run\n"
+        print(f"{len(failed)} of the extras screens failed. If a changed picture is meant, run\n"
               "  python3 scripts/extras/screens.py --update\n"
               "and show before and after in the pull request.")
         return 1
@@ -383,8 +397,15 @@ def check(names: list[str], seeder: Path, jobs: int) -> int:
 def update(names: list[str], seeder: Path, jobs: int) -> int:
     """Takes every picture twice, at two speeds, and only keeps those that agree."""
     runs = [(name, scale) for name in names for scale in (1, SECOND_LOOK)]
+
+    def take(run: tuple[str, int]) -> tuple[dict[str, Picture], str]:
+        try:
+            return run_tour(run[0], seeder, run[1]), ""
+        except SimulatorFailure as failure:
+            return {}, str(failure)
+
     with ThreadPoolExecutor(jobs) as pool:
-        results = dict(zip(runs, pool.map(lambda run: run_tour(run[0], seeder, run[1]), runs)))
+        results = dict(zip(runs, pool.map(take, runs)))
     GOLDEN.mkdir(parents=True, exist_ok=True)
     failed = 0
     kept = set()
@@ -396,7 +417,7 @@ def update(names: list[str], seeder: Path, jobs: int) -> int:
             kept.add(golden)
             if shot not in first or shot not in second:
                 failed += 1
-                print(f"  FAILED   {shot}: {problem or slow_problem}")
+                print(f"  FAILED   {shot}: {problem or slow_problem or 'no picture was taken'}")
             elif first[shot] != second[shot]:
                 failed += 1
                 write_diff(OUTPUT / f"{shot}.diff.png", first[shot], second[shot])
