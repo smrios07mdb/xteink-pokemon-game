@@ -185,6 +185,8 @@ class PokemonActivity final : public Activity {
   void renderAwardsMessage(int contentTop);
   void renderTrainerCardAwards();
   Rect trainerCardAwardsRect() const;  // drawn and tapped
+  void awardRowText(int index, std::span<char> name, std::span<char> value, std::span<char> subtitle) const;
+  const char* awardsTitle(char* out, size_t size) const;
 #endif
   // Sends out gym team member `member` (real team index `teamIndex`): builds
   // the combatant, sets the trainer AI's skill for this gym, and restores what
@@ -357,6 +359,12 @@ class PokemonActivity final : public Activity {
   void startRematch(uint8_t gymIndex);
   // Gym list tap on a beaten gym: checks a pass and a usable party, then asks.
   void askRematch(uint8_t gymIndex);
+  // Screen::RematchConfirm's Yes or No.
+  void confirmRematch();
+  void finishRematch(uint8_t gymIndex, bool won);
+  // Gym list confirm: true when the row was the Battle Tower or a rematch.
+  bool openPostGameRow(uint8_t gymIndex);
+  void rematchRow(int local, uint8_t gymIndex);
   // Screen::Tower rows: info rows, then the actions.
   int towerRowCount() const;
   void towerRowLabel(int index, char* out, size_t size) const;
