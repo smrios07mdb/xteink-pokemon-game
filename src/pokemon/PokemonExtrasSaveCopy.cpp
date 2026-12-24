@@ -134,11 +134,11 @@ bool nextFolderName(const SaveCopyTime* now, const char* version, std::string& o
   uint64_t stamp = newest + 1;
   if (now != nullptr) {
     const uint64_t date = now->year * 10000ULL + now->month * 100ULL + now->day;
-    stamp = std::max(stamp, date * 10000ULL + now->hour * 100ULL + now->minute);
+    stamp = std::max<uint64_t>(stamp, date * 10000ULL + now->hour * 100ULL + now->minute);
   }
   if (stamp > STAMP_MAX) return false;
 
-  char text[STAMP_CHARS + 2];
+  char text[32];
   std::snprintf(text, sizeof(text), "%08lu-%04lu-", static_cast<unsigned long>(stamp / 10000),
                 static_cast<unsigned long>(stamp % 10000));
   output = text;
