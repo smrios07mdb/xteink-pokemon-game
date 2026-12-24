@@ -350,7 +350,7 @@ void unusedSwitchesAreStoredOn() {
   ExtrasFileBytes bytes{};
   CHECK(encodeExtrasFile(state, 1, bytes));
   CHECK(bytes[EXTRAS_HEADER_BYTES] == 0x00);
-  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xE0);  // switches 8 to 12 are off; 13-15 are unused
+  CHECK(bytes[EXTRAS_HEADER_BYTES + 974] == 0xC0);  // switches 8 to 13 are off; 14 and 15 are unused
 }
 
 void encodeRejectsZeroSequenceAndInvalidState() {

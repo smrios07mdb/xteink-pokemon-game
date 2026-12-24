@@ -39,8 +39,9 @@ enum class Feature : uint8_t {
   Traders = 10,
   Safari = 11,
   Awards = 12,
+  CopyBeforeUpdate = 13,  // a copy of the game before a firmware update
 };
-constexpr uint8_t FEATURE_COUNT = 13;
+constexpr uint8_t FEATURE_COUNT = 14;
 constexpr uint8_t FEATURE_CAPACITY = 16;  // bits in ExtrasState::featureMask
 static_assert(FEATURE_COUNT <= FEATURE_CAPACITY);
 constexpr uint16_t featureBit(const Feature feature) {

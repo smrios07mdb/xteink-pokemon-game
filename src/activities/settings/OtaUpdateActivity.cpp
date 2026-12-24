@@ -4,8 +4,11 @@
 #include <I18n.h>
 #include <WiFi.h>
 
+#include <utility>
+
 #include "AppVersion.h"
 #include "MappedInputManager.h"
+#include "SaveCopyFailedPrompt.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -15,6 +18,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/OtaUpdater.h"
+#include "pokemon/PokemonExtrasSaveCopy.h"
 
 namespace {
 bool hasActiveWifiConnection() { return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0); }
@@ -208,6 +212,7 @@ void OtaUpdateActivity::runUpdateInstall() {
     RenderLock lock(*this);
     failureMessage = StrId::STR_UPDATE_FAILED;
     state = UPDATE_IN_PROGRESS;
+    lastUpdaterPercentage = UNINITIALIZED_PERCENTAGE;
   }
   if (requestUpdateAndWait() != RequestUpdateResult::Rendered) {
     LOG_ERR("OTA", "Update progress screen could not be rendered synchronously; aborting OTA install");
@@ -218,6 +223,12 @@ void OtaUpdateActivity::runUpdateInstall() {
     requestUpdate(true);
     return;
   }
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (!std::exchange(updateWithoutSaveCopy, false) && !pokemon::copyPokemonSaveBeforeUpdate()) {
+    askUpdateWithoutSaveCopy();
+    return;
+  }
+#endif
   const auto res = updater.installUpdate(
       [](void* ctx) {
         // immediate=true notifies the render task directly. The default deferred path only
@@ -254,6 +265,25 @@ void OtaUpdateActivity::runUpdateInstall() {
     state = SHUTTING_DOWN;
   }
 }
+
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+void OtaUpdateActivity::askUpdateWithoutSaveCopy() {
+  {
+    RenderLock lock(*this);
+    state = ASKING_WITHOUT_SAVE_COPY;
+  }
+  // Takes the progress bar off the screen behind the question.
+  requestUpdateAndWait();
+  startActivityForResult(makeSaveCopyFailedPrompt(renderer, mappedInput), [this](const ActivityResult& result) {
+    if (result.isCancelled) {
+      finish();
+      return;
+    }
+    updateWithoutSaveCopy = true;
+    runUpdateInstall();
+  });
+}
+#endif
 
 void OtaUpdateActivity::loop() {
   if ((state == WAITING_CONFIRMATION || state == FAILED || state == NO_UPDATE) &&
