@@ -61,14 +61,19 @@ The **Look Up Word** option in the reader menu is only visible when a dictionary
 
 In an EPUB reader with **Touch Reader Controls** enabled, touch and hold a
 word for about one second. CrossInk opens word selection on that word; lift
-your finger to show the floating **Look Up** and **Clip** toolbar.
-Drag either selection handle to adjust the highlighted range. To select a phrase,
-keep holding after selection opens, drag to the last word, then lift your
-finger. Hold on the page's final word for about one second to continue onto
-the next page. You do not need to open the reader menu first. **Clip**
-is available without a dictionary; **Look Up** is disabled until one is active.
-The toolbar sits near the selection and hides while you drag. Press **Back** to clear the range,
-or tap outside the selection and toolbar to return to reading.
+your finger to open its definition. To select a phrase, keep holding after
+selection opens, drag to the last word, then lift your finger. Hold on the
+page's final word for about one second to continue onto the next page. You do
+not need to open the reader menu first. To save the selection as a clipping,
+tap **Create Clipping** below the definition.
+
+Tap the **X** in the top right corner of a definition to close it, or tap
+outside it.
+
+Without an active dictionary, lifting your finger shows a floating toolbar
+with only **Clip** instead. Drag either selection handle to adjust the range.
+Press **Back** to clear the range, or tap outside the selection and toolbar to
+return to reading.
 
 From a definition, touch and hold a word for about one second to start another
 lookup. Keep holding and drag to select a phrase, then lift your finger to look
@@ -136,9 +141,8 @@ Multi-word select works in both the reader word-select and the definition word-s
 
 On a touchscreen, use a press-and-drag selection instead of the button
 sequence: touch the first word, drag to the last word, and lift your finger.
-In the EPUB reader, adjust the handles if needed and choose **Look Up** from
-the floating toolbar. Inside a definition, lifting your finger starts the
-lookup immediately. The first long hold on the reading page is only needed
+Lifting your finger starts the lookup immediately, in the EPUB reader and
+inside a definition. The first long hold on the reading page is only needed
 to enter selection; once word selection is open, touching a word starts the
 range immediately.
 

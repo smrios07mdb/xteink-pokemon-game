@@ -149,6 +149,8 @@ class DictionaryWordSelectActivity final : public Activity {
   bool touchSelectionActive_ = false;
   bool touchLookupEnabled_ = false;
   bool ignoreTouchUntilRelease_ = false;
+  // Fork: a failed page advance looks its phrase up once the finger lifts.
+  bool lookupOnRelease_ = false;
   int touchDragOffsetX_ = 0;
   int touchDragOffsetY_ = 0;
   int touchPressedAction_ = -1;

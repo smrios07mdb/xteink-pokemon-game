@@ -287,8 +287,8 @@ loaded page.
 
 You can also touch and hold text directly on the EPUB reading page with
 **Touch Reader Controls** enabled. Drag to select a phrase if needed, then
-lift your finger and choose **Create Clipping** or **Look Up**. Clipping is
-available even without a dictionary; lookup requires an active dictionary.
+lift your finger. With an active dictionary the definition opens, with
+**Create Clipping** below it. Without one, a toolbar offers **Clip**.
 
 A saved clipping is used in three ways:
 
