@@ -941,6 +941,8 @@ STR_POKEMON_RESTORE_NOT_SAVED: "Your current game could not be saved first. Noth
 STR_POKEMON_RESTORE_FILE_FAILED: "Could not write %s."
 STR_POKEMON_RESTORE_GO_BACK: "Your game from before is safe. In the list it is %s. Tap to restart, then restore that copy."
 STR_POKEMON_RESTORE_GO_BACK_EITHER: "Your game from before is safe. In the list it is %s. What you had after that is %s. Tap to restart, then restore one of them."
+STR_POKEMON_RESTORE_FILES_KEPT: "Your files as they were before a failed try are in the list as %s. Tap to restart, then try again."
+STR_POKEMON_RESTORE_NO_NOTE_LEFT: "Too many restores have failed, so no more copies can be protected. Nothing was changed. Back up the card and restore on a computer."
 STR_POKEMON_RESTORE_CARD_UNREADABLE: "The card could not be read. Nothing was changed. Restart the reader and try again."
 STR_POKEMON_RESTORE_TRY_AGAIN: "Tap to restart, then try again."
 STR_POKEMON_AWARDS_LINE: "Awards: %u of %u"

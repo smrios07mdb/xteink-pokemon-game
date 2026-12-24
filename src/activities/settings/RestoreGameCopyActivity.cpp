@@ -37,6 +37,16 @@ std::string copyLabel(const pokemon::SaveCopy& copy) {
   }
   return text;
 }
+
+// "2026-12-24 09:05, 2026-12-25 10:00"
+std::string copyLabels(const std::vector<pokemon::SaveCopy>& copies) {
+  std::string text;
+  for (const pokemon::SaveCopy& copy : copies) {
+    if (!text.empty()) text += ", ";
+    text += copyLabel(copy);
+  }
+  return text;
+}
 }  // namespace
 
 RestoreGameCopyActivity::RestoreGameCopyActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -112,21 +122,26 @@ void RestoreGameCopyActivity::restore(const std::string& folder) {
       errorMessage = tr(STR_POKEMON_RESTORE_NOT_SAVED);
     } else if (report.result == Result::CardUnreadable) {
       errorMessage = tr(STR_POKEMON_RESTORE_CARD_UNREADABLE);
+    } else if (report.result == Result::NoNoteLeft) {
+      errorMessage = tr(STR_POKEMON_RESTORE_NO_NOTE_LEFT);
     } else if (report.result == Result::FileFailed) {
       char text[96];
       std::snprintf(text, sizeof(text), tr(STR_POKEMON_RESTORE_FILE_FAILED), report.failedFile.c_str());
       errorMessage = text;
       errorMessage += ' ';
-      if (report.gameBefore.folder.empty()) {
+      const bool noGameBefore = report.gameBefore.folder.empty();
+      if (noGameBefore && report.gameLater.empty()) {
         errorMessage += tr(STR_POKEMON_RESTORE_TRY_AGAIN);
       } else {
-        char goBack[256];
-        const std::string before = copyLabel(report.gameBefore);
-        if (report.gameLater.folder.empty()) {
-          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK), before.c_str());
+        char goBack[384];  // room for a date for each later copy
+        const std::string later = copyLabels(report.gameLater);
+        if (noGameBefore) {
+          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_FILES_KEPT), later.c_str());
+        } else if (later.empty()) {
+          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK), copyLabel(report.gameBefore).c_str());
         } else {
-          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK_EITHER), before.c_str(),
-                        copyLabel(report.gameLater).c_str());
+          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK_EITHER),
+                        copyLabel(report.gameBefore).c_str(), later.c_str());
         }
         errorMessage += goBack;
       }
@@ -281,7 +296,7 @@ void RestoreGameCopyActivity::render(RenderLock&&) {
       text = errorMessage.c_str();
     }
     UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, top, title, 1, true, EpdFontFamily::BOLD);
-    if (text != nullptr) UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, below, text, 8);
+    if (text != nullptr) UITheme::drawCenteredWrappedText(renderer, textArea, UI_10_FONT_ID, below, text, 12);
   }
 
   if (canLeave) {

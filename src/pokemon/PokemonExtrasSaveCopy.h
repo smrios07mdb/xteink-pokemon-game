@@ -26,7 +26,8 @@ struct SaveCopyTime {
 // Copies every pokemon-*.bin into SAVE_COPY_ROOT/<yyyymmdd-hhmm>-<version>/ and
 // compares each copy with its source. The folder gets that name only once every
 // file is right, so a folder with a date is always complete. Then deletes the
-// oldest copies beyond SAVE_COPIES_KEPT.
+// oldest copies beyond SAVE_COPIES_KEPT, but never the one just made or one a
+// failed restore noted.
 //
 // The number in front always goes up. Without a clock (`now` null), or when the
 // clock is not past the newest copy, it is that copy's number plus one.
@@ -52,6 +53,7 @@ enum class SaveRestoreResult : uint8_t {
   CopyUnusable,         // it cannot be read or has no main save; the game is as it was
   CurrentGameNotSaved,  // the game is as it was
   CardUnreadable,       // the notes of an earlier try cannot be read; the game is as it was
+  NoNoteLeft,           // no note is free to protect the current files; the game is as it was
   FileFailed,           // the game's files are a mix of old and restored
 };
 
@@ -61,15 +63,20 @@ struct SaveRestoreReport {
   // The copy of the game from before, for Restored and FileFailed. After failed
   // tries it is the one from before the first of them. No folder: there was no game.
   SaveCopy gameBefore;
-  // The copy of what it was at a later try, when the files had changed since the
-  // failed one. No folder: they had not.
-  SaveCopy gameLater;
+  // The copies of the files at later tries, oldest first, each made when they had
+  // changed since the failed one. After a try with no game they may hold only
+  // what a failed try left.
+  std::vector<SaveCopy> gameLater;
 };
 
 // Puts the game back as it is in the copy `folder`. Copies the current game first,
 // as copyPokemonSave() does but without ever deleting `folder`. Then writes each
 // file of the copy over the game's own, compares it, and removes the game's other
 // pokemon-*.bin files. Stops at the first file that fails.
+//
+// Stops before it writes when the current files need a note and every one is in
+// use: they would be overwritten with no protected copy. Files that are still as
+// the last failed try left them need none.
 //
 // After a failure the game's files are a mix. Notes on the card then name the
 // copies in `gameBefore` and `gameLater`, and no copy routine deletes those until a
