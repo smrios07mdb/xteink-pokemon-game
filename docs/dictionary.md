@@ -71,9 +71,9 @@ Tap the **X** in the top right corner of a definition to close it, or tap
 outside it.
 
 Without an active dictionary, lifting your finger shows a floating toolbar
-instead, where **Clip** works and **Look Up** is disabled. Drag either
-selection handle to adjust the range. Press **Back** to clear the range, or tap
-outside the selection and toolbar to return to reading.
+with only **Clip** instead. Drag either selection handle to adjust the range.
+Press **Back** to clear the range, or tap outside the selection and toolbar to
+return to reading.
 
 From a definition, touch and hold a word for about one second to start another
 lookup. Keep holding and drag to select a phrase, then lift your finger to look

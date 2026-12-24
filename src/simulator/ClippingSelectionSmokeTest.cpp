@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <string>
 
 #include "ClippingStore.h"
@@ -572,6 +573,100 @@ bool ClippingSelectionSmokeTest::tick() {
         break;
       }
       require(CLIPPINGS.clippingCount() == initialCount + 2, "Other actions unexpectedly saved a clipping");
+      {
+        // The same X on a definition with no page behind it, as opened from the looked-up words list.
+        Dictionary::setLookupDictPathOverride("/dictionary-smoke/dict");
+        bool matchedStem = false;
+        const auto location = Dictionary::locateWithStemVariants("accord", &matchedStem);
+        require(location.found, "Smoke dictionary lost its test word");
+        reader->startActivityForResult(
+            std::make_unique<DictionaryDefinitionActivity>(renderer, mappedInputManager, "accord", location, true),
+            [](const ActivityResult&) {});
+      }
+      lookupWaits = closeWaits = 0;
+      stage = 80;
+      break;
+    case 80:
+    case 84:
+      if (!definition || definition->controller.isActive() || definition->closeButtonRect_.width == 0) {
+        require(++lookupWaits < 40, "Full-screen definition did not show its close button");
+        --stage;
+        break;
+      }
+      require(!definition->hasModalBackground(), "Expected a full-screen definition");
+      x = definition->closeButtonRect_.x + definition->closeButtonRect_.width / 2;
+      y = definition->closeButtonRect_.y + definition->closeButtonRect_.height / 2;
+      if (stage == 81) {
+        capture("definition-close-button-fullscreen");
+        definition->controller.setNotFound();
+      } else {
+        mappedInputManager.simulatorInjectTouchDown(x, y);
+      }
+      break;
+    case 81:
+      require(definition && definition->controller.isActive(), "Lookup prompt did not open");
+      mappedInputManager.simulatorInjectTouchDown(x, y);
+      break;
+    case 82:
+    case 85:
+      mappedInputManager.simulatorInjectTouchRelease(x, y);
+      break;
+    case 83:
+      require(definition && definition->controller.isActive(), "Hidden close button reacted under a lookup prompt");
+      definition->controller.requestBack();
+      break;
+    case 86:
+      if (!reader) {
+        require(++closeWaits < 40, "Full-screen close button did not close the definition");
+        --stage;
+        break;
+      }
+      reader->openWordSelect(false);
+      stage = 90;
+      break;
+    case 90: {
+      // The failed next page again, now with a dictionary.
+      require(selection && selection->hasNextReaderPage_, "Fixture has no next reader page");
+      Dictionary::setLookupDictPathOverride("/dictionary-smoke/dict");
+      selection->readerPageLoad_ = [](void*, int) -> std::unique_ptr<Page> { return nullptr; };
+      int last = 0;
+      while (selection->navigator.getWordAt(last + 1)) ++last;
+      selection->navigator.selectIndex(last - 1);
+      selectWord();
+      lookupWaits = 0;
+      break;
+    }
+    case 91:
+      moveEndpoint(initialIndex + 1);
+      break;
+    case 92:
+      require(selection, "Lookup left the page while the finger was still down");
+      if (selection->touchDragLookup_) {
+        require(++lookupWaits < 40, "Failed next page did not end the drag");
+        --stage;
+        break;
+      }
+      require(selection->lookupOnRelease_ && !selection->controller.isActive(),
+              "Lookup began while the finger was still down");
+      mappedInputManager.simulatorInjectTouchRelease(x, y);
+      lookupWaits = 0;
+      break;
+    case 93:
+      if (!selection || !selection->controller.hasFailureFeedback()) {
+        require(!selection || !selection->touchSelectionActive_, "Lifting the finger did not start the lookup");
+        require(++lookupWaits < 40, "Phrase lookup did not finish");
+        if (activityManager.isCurrentActivityNamed("DictionarySuggestions")) {
+          mappedInputManager.simulatorInjectRelease(MappedInputManager::Button::Back);
+        }
+        --stage;
+        break;
+      }
+      selection->controller.requestBack();
+      break;
+    case 94:
+      require(selection && !selection->controller.isActive() && !selection->touchDragLookup_ &&
+                  !selection->touchSelectionActive_,
+              "Dismissed lookup started again by itself");
       return true;
   }
   return false;

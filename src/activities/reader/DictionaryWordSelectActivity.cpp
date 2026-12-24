@@ -820,11 +820,6 @@ void DictionaryWordSelectActivity::finishTouchLookupOnCurrentPage(const std::str
   pendingClippingRequest_ = request;
   hasPendingClippingRequest_ = true;
 #if CROSSINK_APP_CAP_TOUCH
-  // Fork: with a dictionary, look up directly instead of showing the Look Up / Clip toolbar.
-  if (Dictionary::exists(cachePath.c_str())) {
-    controller.lookupOrPopup(phrase, wordCount);
-    return;
-  }
   showTouchSelectionActions(phrase, wordCount);
 #else
   controller.lookupOrPopup(phrase, wordCount);
@@ -1035,6 +1030,9 @@ void DictionaryWordSelectActivity::showTouchSelectionActions(std::string phrase,
   ignoreTouchUntilRelease_ = mappedInput.isScreenTouchHeld(x, y);
   touchSelectionActive_ = true;
   touchLookupEnabled_ = Dictionary::exists(cachePath.c_str());
+  // Fork: with a dictionary, look up directly instead of showing the Look Up / Clip toolbar. The finger
+  // is still down here, so wait for it to lift: its release must not reach the definition as a tap.
+  lookupOnRelease_ = touchLookupEnabled_;
   forceFullRepaintOnNextRender();
   requestUpdate();
 }
@@ -1065,7 +1063,8 @@ TextSelectionOverlay::Layout DictionaryWordSelectActivity::touchSelectionLayout(
 }
 
 void DictionaryWordSelectActivity::drawTouchSelection() const {
-  if (touchSelectionActive_) TextSelectionOverlay::draw(renderer, touchSelectionLayout(), !touchDragLookup_);
+  if (touchSelectionActive_)
+    TextSelectionOverlay::draw(renderer, touchSelectionLayout(), !touchDragLookup_ && !lookupOnRelease_);
 }
 
 void DictionaryWordSelectActivity::performTouchSelectionAction(const int action) {
@@ -1105,6 +1104,12 @@ bool DictionaryWordSelectActivity::handleTouchSelection() {
     // Its release belongs to that drag, not to toolbar taps or Back gestures.
     int x = 0, y = 0;
     ignoreTouchUntilRelease_ = mappedInput.isScreenTouchHeld(x, y);
+    if (ignoreTouchUntilRelease_ || !lookupOnRelease_) return true;
+  }
+  if (lookupOnRelease_) {
+    lookupOnRelease_ = false;
+    lock.unlock();
+    performTouchSelectionAction(TextSelectionOverlay::lookupAction);
     return true;
   }
   if (touchDragLookup_) {
