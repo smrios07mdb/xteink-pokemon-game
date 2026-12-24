@@ -35,5 +35,40 @@ number is always a later copy, and "the newest five" is right with or without a 
   there yourself under another name stays.
 - If a copy fails, no old copy is deleted.
 
-Restoring is done on the Mac: [FLASH-LIST](../FLASH-LIST.md), "Going back to a copy of the game".
-A restore screen on the reader is not built.
+## Restoring on the reader
+
+**Settings > System > Restore game copy** lists the copies, newest first, with the date and the firmware
+version. One made without a clock shows its number instead of a date.
+
+1. Picking one asks: "Replace your game with this copy? Your current game is saved first." No is the default.
+2. The current game is copied as above, also when the switch is off. The newest five are kept, and the copy
+   being restored is never the one deleted. If this fails, nothing else happens.
+3. Each `pokemon-*.bin` file of the copy is written over the game's own, read back and compared.
+4. The game's `pokemon-*.bin` files that are not in the copy are removed. The game loads the newer of each A
+   and B file, so one left behind could win over the copy. They are in the copy made in step 2.
+5. The reader restarts, because the running game still holds the old save in memory.
+
+If a file fails, the screen names it, says which copy is the game from before, and asks to restore that one.
+Every way out of that screen restarts.
+
+The game's files are then a mix of old and restored ones. Three small notes in `/.crosspoint-backups/` keep
+track of that until a restore succeeds:
+
+- `restoring.txt`: the copy of the game from before the first try, or `none` when there was no game. It is
+  written before the first file, so a power cut halfway leaves it too.
+- `restoring-mix.txt`: a fingerprint of the files as the failed try left them.
+- `restoring-later.txt`: if the files changed since then, the copy of what they were at the next try. Playing
+  changes them, but so can just opening Pokémon, so the screen then names both copies.
+
+The copies in the notes are never deleted, also not by a copy before an update. If a note cannot be read, no
+copy is deleted and a restore stops before it writes anything. With `none`, leftover files of a failed try are
+not called the game from before: the screen says to try again.
+
+Restoring again without playing in between makes no new copy when the newest one already has the same files, so
+the mix takes one of the five places, however often it fails.
+
+Every file of the copy is read once first. A copy that cannot be read to its end, or has no main save, is
+refused before anything is written. Reading stats and
+sync files are never opened.
+
+It can also be done on the Mac: [FLASH-LIST](../FLASH-LIST.md), "Going back to a copy of the game".

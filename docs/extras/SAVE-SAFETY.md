@@ -15,7 +15,10 @@ Extras writes exactly one new pair: `pokemon-extras-a.bin` / `pokemon-extras-b.b
 It also adds lines to `extras-health.txt`, a text log of free stack and heap (at most 4 KB). That is not
 a save file: nothing reads it back, and it can be deleted at any time.
 Before a firmware update it copies `pokemon-*.bin`, opened read-only, into `/.crosspoint-backups/`, outside
-`/.crosspoint/`. That is the only folder where extras deletes anything: copies older than the newest five.
+`/.crosspoint/`. It deletes copies there that are older than the newest five.
+**Settings > System > Restore game copy** puts one of those copies back, after a question where No is the default.
+It copies the current game first, then writes and removes only `/.crosspoint/pokemon-*.bin`. Nothing else in
+extras deletes a file.
 
 ## Rules
 

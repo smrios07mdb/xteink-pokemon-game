@@ -114,6 +114,9 @@ Before each update the reader copies the game to `/.crosspoint-backups/<date>-<v
 keeps the newest five. The version is the one that made the copy. Use one if the game looks wrong after an
 update and the Mac backup is older. Reading stats are not in it and stay as they are.
 
+On the reader: open **Settings > System > Restore game copy**, pick a copy by date and version, and tap **Yes**.
+It saves the current game as a new copy first, then restarts. If that does not work, use the Mac:
+
 1. Turn the reader off and put the card in a card reader. In Terminal, set the card's name:
    `SD=/Volumes/<SD>`
 2. List the copies, newest last. The names start with a dot, so Finder hides the folder.
@@ -126,6 +129,7 @@ update and the Mac backup is older. Reading stats are not in it and stay as they
    uses the newest file it finds, so a file left behind could win over the copy.
    `rm "$SD"/.crosspoint/pokemon-*.bin`
    `cp "$COPY"/pokemon-*.bin "$SD/.crosspoint/"`
+   `rm -f "$SD"/.crosspoint-backups/restoring*.txt` (the notes of a failed restore on the reader)
 6. Eject the card, put it back and open Pokémon.
 
 If the clock was not set, a folder starts with a number like `00000000-0001`. A higher number is always a

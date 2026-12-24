@@ -11,6 +11,8 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
+#include <vector>
 
 #if !defined(POKEMON_SERVICE_HOST_TEST)
 #include <AppVersion.h>
@@ -26,6 +28,15 @@ constexpr const char* SAVE_DIRECTORY = "/.crosspoint";
 // Holds a copy while it is being made, and an old one while it is deleted. A
 // power cut can leave it behind; the next copy clears it.
 constexpr const char* UNFINISHED_PATH = "/.crosspoint-backups/unfinished";
+// Three notes, in SAVE_COPY_ROOT, from before a restore writes its first file until
+// one succeeds. In between the game's files may be a mix.
+// The copy of the game from before the first try, or NO_GAME.
+constexpr const char* BEFORE_NOTE = "restoring.txt";
+constexpr const char* NO_GAME = "none";
+// The copy of what the game was at a later try, if it had changed since the last.
+constexpr const char* LATER_NOTE = "restoring-later.txt";
+// The fingerprint of the files as a failed try left them.
+constexpr const char* MIX_NOTE = "restoring-mix.txt";
 constexpr size_t CHUNK_BYTES = 512;
 constexpr size_t NAME_BYTES = 256;
 constexpr size_t VERSION_MAX_CHARS = 48;
@@ -101,29 +112,149 @@ bool sameContents(const std::string& from, const std::string& to, uint8_t* chunk
   return true;
 }
 
-// Fills UNFINISHED_PATH. `copied` is the number of files that are in it and right.
-bool copyFiles(int& copied) {
-  const std::unique_ptr<uint8_t[]> chunks(new (std::nothrow) uint8_t[CHUNK_BYTES * 2]);
-  if (!chunks) {
-    LOG_ERR("PokemonSaveCopy", "Out of memory");
-    return false;
-  }
-  return forEachEntry(SAVE_DIRECTORY, [&](const char* name, const bool isDirectory) {
+// The names of the game's files in `directory`. False when one may be missing.
+bool listSaveFiles(const char* directory, std::vector<std::string>& names) {
+  return forEachEntry(directory, [&](const char* name, const bool isDirectory) {
     if (name[0] == '\0') {
       // It may be one of the game's files.
-      LOG_ERR("PokemonSaveCopy", "Could not read a name in %s", SAVE_DIRECTORY);
+      LOG_ERR("PokemonSaveCopy", "Could not read a name in %s", directory);
       return false;
     }
-    if (isDirectory || !isSaveFileName(name)) return true;
-    const std::string from = pathIn(SAVE_DIRECTORY, name);
-    const std::string to = pathIn(UNFINISHED_PATH, name);
-    if (!writeCopy(from, to, chunks.get()) || !sameContents(from, to, chunks.get(), chunks.get() + CHUNK_BYTES)) {
-      LOG_ERR("PokemonSaveCopy", "Could not copy %s", name);
-      return false;
-    }
-    ++copied;
+    if (!isDirectory && isSaveFileName(name)) names.emplace_back(name);
     return true;
   });
+}
+
+// Copies the files over those in `toDirectory` and compares each with its source.
+// Stops at the first that is not right and puts its name in `failed`.
+bool copyFiles(const char* fromDirectory, const char* toDirectory, const std::vector<std::string>& names,
+               std::string& failed) {
+  const std::unique_ptr<uint8_t[]> chunks(new (std::nothrow) uint8_t[CHUNK_BYTES * 2]);
+  if (!chunks) LOG_ERR("PokemonSaveCopy", "Out of memory");
+  for (const std::string& name : names) {
+    const std::string from = pathIn(fromDirectory, name.c_str());
+    const std::string to = pathIn(toDirectory, name.c_str());
+    if (!chunks || !writeCopy(from, to, chunks.get()) ||
+        !sameContents(from, to, chunks.get(), chunks.get() + CHUNK_BYTES)) {
+      LOG_ERR("PokemonSaveCopy", "Could not copy %s to %s", name.c_str(), toDirectory);
+      failed = name;
+      return false;
+    }
+  }
+  return true;
+}
+
+// Without a main save the game would start over.
+bool hasMainSave(const std::vector<std::string>& names) {
+  return std::any_of(names.begin(), names.end(),
+                     [](const std::string& name) { return name == "pokemon-a.bin" || name == "pokemon-b.bin"; });
+}
+
+bool listUsableCopy(const std::string& folder, std::vector<std::string>& names) {
+  names.clear();
+  return stampOf(folder.c_str()) != 0 && listSaveFiles(pathIn(SAVE_COPY_ROOT, folder.c_str()).c_str(), names) &&
+         hasMainSave(names);
+}
+
+// One number for the names and contents of the files (64-bit FNV-1a). False when
+// one cannot be read to its end.
+bool fingerprint(const std::string& directory, std::vector<std::string> names, uint64_t& print) {
+  const std::unique_ptr<uint8_t[]> chunk(new (std::nothrow) uint8_t[CHUNK_BYTES]);
+  if (!chunk) return false;
+  print = 0xCBF29CE484222325ULL;
+  const auto add = [&print](const uint8_t byte) { print = (print ^ byte) * 0x100000001B3ULL; };
+  std::sort(names.begin(), names.end());
+  for (const std::string& name : names) {
+    FsFile file = Storage.open(pathIn(directory.c_str(), name.c_str()).c_str(), O_RDONLY);
+    if (!file) return false;
+    uint64_t left = file.fileSize64();
+    for (const char c : name) add(static_cast<uint8_t>(c));
+    for (int shift = 0; shift < 64; shift += 8) add(static_cast<uint8_t>(left >> shift));
+    while (left > 0) {
+      const size_t count = static_cast<size_t>(std::min<uint64_t>(left, CHUNK_BYTES));
+      if (!readExact(file, chunk.get(), count)) return false;
+      std::for_each(chunk.get(), chunk.get() + count, add);
+      left -= count;
+    }
+  }
+  return true;
+}
+
+std::string printText(const uint64_t print) {
+  char text[24];
+  std::snprintf(text, sizeof(text), "%08lx%08lx", static_cast<unsigned long>(print >> 32),
+                static_cast<unsigned long>(print & 0xFFFFFFFFULL));
+  return text;
+}
+
+// Unreadable is never the same as None: what a note protects may still be there.
+enum class NoteState : uint8_t { None, Found, Unreadable };
+
+struct CopyNote {
+  NoteState state = NoteState::None;
+  std::string folder;  // empty for NO_GAME
+};
+
+// Looks through the whole folder, because exists() cannot report a read error.
+NoteState findInCopyRoot(const char* wanted, const bool wantDirectory) {
+  if (!Storage.exists(SAVE_COPY_ROOT)) return NoteState::None;
+  bool found = false;
+  bool nameless = false;
+  if (!forEachEntry(SAVE_COPY_ROOT, [&](const char* name, const bool isDirectory) {
+        if (isDirectory != wantDirectory) return true;
+        found = found || std::strcmp(name, wanted) == 0;
+        nameless = nameless || name[0] == '\0';
+        return true;
+      })) {
+    return NoteState::Unreadable;
+  }
+  if (found) return NoteState::Found;
+  return nameless ? NoteState::Unreadable : NoteState::None;
+}
+
+NoteState readNoteText(const char* note, std::string& text) {
+  text.clear();
+  const NoteState state = findInCopyRoot(note, false);
+  if (state != NoteState::Found) return state;
+  FsFile file = Storage.open(pathIn(SAVE_COPY_ROOT, note).c_str(), O_RDONLY);
+  if (!file) return NoteState::Unreadable;
+  const uint64_t size = file.fileSize64();
+  if (size == 0 || size >= NAME_BYTES) return NoteState::None;  // a power cut while it was written
+  char buffer[NAME_BYTES];
+  if (!readExact(file, reinterpret_cast<uint8_t*>(buffer), static_cast<size_t>(size))) return NoteState::Unreadable;
+  text.assign(buffer, static_cast<size_t>(size));
+  return NoteState::Found;
+}
+
+// BEFORE_NOTE or LATER_NOTE. None when it names no copy that is still there.
+CopyNote readCopyNote(const char* note) {
+  std::string text;
+  NoteState state = readNoteText(note, text);
+  if (state != NoteState::Found) return {state, {}};
+  if (text == NO_GAME) return {NoteState::Found, {}};
+  if (stampOf(text.c_str()) == 0) return {};
+  state = findInCopyRoot(text.c_str(), true);
+  if (state != NoteState::Found) return {state, {}};
+  std::vector<std::string> names;
+  if (!listSaveFiles(pathIn(SAVE_COPY_ROOT, text.c_str()).c_str(), names)) return {NoteState::Unreadable, {}};
+  if (!hasMainSave(names)) return {};
+  return {NoteState::Found, text};
+}
+
+bool writeNote(const char* note, const std::string& text) {
+  {
+    FsFile file = Storage.open(pathIn(SAVE_COPY_ROOT, note).c_str(), O_WRONLY | O_CREAT | O_TRUNC);
+    if (!file || file.write(text.data(), text.size()) != text.size() || !file.sync() || !file.close()) return false;
+  }
+  std::string written;
+  return readNoteText(note, written) == NoteState::Found && written == text;
+}
+
+bool removeNote(const char* note) {
+  const std::string path = pathIn(SAVE_COPY_ROOT, note);
+  if (!Storage.exists(path.c_str()) || Storage.remove(path.c_str())) return true;
+  LOG_ERR("PokemonSaveCopy", "Could not delete %s", note);
+  return false;
 }
 
 bool clearUnfinished() { return !Storage.exists(UNFINISHED_PATH) || Storage.removeDir(UNFINISHED_PATH); }
@@ -160,7 +291,14 @@ bool nextFolderName(const SaveCopyTime* now, const char* version, std::string& o
   return true;
 }
 
-void deleteOldCopies() {
+// Never deletes the folder `keep`, which may be null, or a copy named in a note.
+void deleteOldCopies(const char* keep) {
+  const CopyNote before = readCopyNote(BEFORE_NOTE);
+  const CopyNote later = readCopyNote(LATER_NOTE);
+  if (before.state == NoteState::Unreadable || later.state == NoteState::Unreadable) {
+    LOG_ERR("PokemonSaveCopy", "Could not read which copies to keep; none deleted");
+    return;
+  }
   while (true) {
     int count = 0;
     uint64_t oldest = 0;
@@ -169,6 +307,9 @@ void deleteOldCopies() {
           const uint64_t stamp = isDirectory ? stampOf(name) : 0;
           if (stamp == 0) return true;
           ++count;
+          if ((keep != nullptr && std::strcmp(name, keep) == 0) || before.folder == name || later.folder == name) {
+            return true;
+          }
           if (oldestName.empty() || stamp < oldest) {
             oldest = stamp;
             oldestName = name;
@@ -188,19 +329,21 @@ void deleteOldCopies() {
   }
 }
 
-}  // namespace
-
-bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
+// copyPokemonSave() that never deletes the folder `keep`. `made` is the new
+// folder's name, or empty when there is no game to copy.
+bool makeCopy(const SaveCopyTime* now, const char* version, const char* keep, std::string& made) {
+  made.clear();
   if (!Storage.exists(SAVE_DIRECTORY)) return true;
   if (!Storage.ensureDirectoryExists(SAVE_COPY_ROOT) || !clearUnfinished() ||
       !Storage.ensureDirectoryExists(UNFINISHED_PATH)) {
     LOG_ERR("PokemonSaveCopy", "Could not make %s", UNFINISHED_PATH);
     return false;
   }
-  int copied = 0;
+  std::vector<std::string> files;
+  std::string failed;
   std::string name;
-  const bool filled = copyFiles(copied);
-  if (filled && copied == 0) {
+  const bool filled = listSaveFiles(SAVE_DIRECTORY, files) && copyFiles(SAVE_DIRECTORY, UNFINISHED_PATH, files, failed);
+  if (filled && files.empty()) {
     clearUnfinished();
     return true;
   }
@@ -210,19 +353,203 @@ bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
     clearUnfinished();
     return false;
   }
-  LOG_INF("PokemonSaveCopy", "Copied %d files to %s", copied, name.c_str());
-  deleteOldCopies();
+  LOG_INF("PokemonSaveCopy", "Copied %u files to %s", static_cast<unsigned>(files.size()), name.c_str());
+  deleteOldCopies(keep);
+  made = std::move(name);
   return true;
 }
 
+SaveCopy describeCopy(const char* folder, const uint64_t stamp) {
+  SaveCopy copy;
+  copy.folder = folder;
+  copy.version = folder + STAMP_CHARS + 1;
+  copy.number = stamp;
+  const auto date = static_cast<uint32_t>(stamp / 10000);
+  const auto month = static_cast<uint8_t>(date / 100 % 100);
+  const auto day = static_cast<uint8_t>(date % 100);
+  copy.dated = date >= 20000000 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  if (!copy.dated) return copy;
+  // The number may have been counted up past the last minute of an hour.
+  const auto clock = static_cast<uint32_t>(stamp % 10000);
+  const uint32_t minutes = std::min<uint32_t>(clock / 100 * 60 + clock % 100, 24 * 60 - 1);
+  copy.time = {static_cast<uint16_t>(date / 10000), month, day, static_cast<uint8_t>(minutes / 60),
+               static_cast<uint8_t>(minutes % 60)};
+  return copy;
+}
+
+// The newest copy, when the game's files are the same as in it. Restoring again
+// after a failure then takes no new place among the copies.
+std::string copyOfCurrentGame() {
+  std::vector<SaveCopy> copies;
+  std::vector<std::string> files;
+  std::vector<std::string> copied;
+  if (!listPokemonSaveCopies(copies) || copies.empty() || !Storage.exists(SAVE_DIRECTORY) ||
+      !listSaveFiles(SAVE_DIRECTORY, files) || files.empty() ||
+      !listSaveFiles(pathIn(SAVE_COPY_ROOT, copies.front().folder.c_str()).c_str(), copied)) {
+    return {};
+  }
+  std::sort(files.begin(), files.end());
+  std::sort(copied.begin(), copied.end());
+  const std::unique_ptr<uint8_t[]> chunks(new (std::nothrow) uint8_t[CHUNK_BYTES * 2]);
+  if (!chunks || files != copied) return {};
+  const std::string directory = pathIn(SAVE_COPY_ROOT, copies.front().folder.c_str());
+  for (const std::string& name : files) {
+    if (!sameContents(pathIn(SAVE_DIRECTORY, name.c_str()), pathIn(directory.c_str(), name.c_str()), chunks.get(),
+                      chunks.get() + CHUNK_BYTES)) {
+      return {};
+    }
+  }
+  return copies.front().folder;
+}
+
+// Writes down, before the first file is written, which copies hold the player's
+// game. `saved` is the copy of the current files, empty when they have no main
+// save. On return `before` and `later` are the copies to name if this try fails.
+bool noteCopiesToKeep(const std::string& saved, const std::vector<std::string>& current, CopyNote& before,
+                      CopyNote& later) {
+  std::string mix;
+  uint64_t print = 0;
+  const bool mixKnown = readNoteText(MIX_NOTE, mix) == NoteState::Found;
+  const bool sameMix = mixKnown && fingerprint(SAVE_DIRECTORY, current, print) && printText(print) == mix;
+
+  // A new game started after a failed try on a card without one is a game to keep.
+  const bool newGame = before.folder.empty() && mixKnown && !sameMix && !saved.empty();
+  if (before.state == NoteState::None || newGame) {
+    // LATER_NOTE goes first: it means nothing without the other.
+    if (!removeNote(LATER_NOTE) || !writeNote(BEFORE_NOTE, saved.empty() ? NO_GAME : saved)) return false;
+    before = {NoteState::Found, saved};
+    later = {};
+  } else if (!before.folder.empty() && !sameMix && !saved.empty() && saved != before.folder &&
+             (mixKnown || later.folder.empty())) {
+    // The files changed since the last try, by playing or by just opening the
+    // game. After a power cut (no fingerprint) that is not known, so a later copy
+    // that is already noted stays.
+    if (!writeNote(LATER_NOTE, saved)) return false;
+    later = {NoteState::Found, saved};
+  }
+  return removeNote(MIX_NOTE);
+}
+
+void noteMix() {
+  std::vector<std::string> files;
+  uint64_t print = 0;
+  if (!listSaveFiles(SAVE_DIRECTORY, files) || !fingerprint(SAVE_DIRECTORY, files, print) ||
+      !writeNote(MIX_NOTE, printText(print))) {
+    LOG_ERR("PokemonSaveCopy", "Could not write %s", MIX_NOTE);
+    removeNote(MIX_NOTE);
+  }
+}
+
+// Writes the files of the copy `source` over the game's own and removes the others.
+bool replaceGame(const std::string& source, const std::vector<std::string>& files,
+                 const std::vector<std::string>& current, std::string& failed) {
+  if (!copyFiles(source.c_str(), SAVE_DIRECTORY, files, failed)) return false;
+  // The game loads the newer of each A and B file, so one that is not in the
+  // copy could win over it. All of these are in the copy made before.
+  for (const std::string& name : current) {
+    if (std::find(files.begin(), files.end(), name) != files.end()) continue;
+    if (!Storage.remove(pathIn(SAVE_DIRECTORY, name.c_str()).c_str())) {
+      LOG_ERR("PokemonSaveCopy", "Could not take away %s", name.c_str());
+      failed = name;
+      return false;
+    }
+  }
+  return true;
+}
+
+SaveCopy describeNoted(const CopyNote& note) {
+  return note.folder.empty() ? SaveCopy{} : describeCopy(note.folder.c_str(), stampOf(note.folder.c_str()));
+}
+
+}  // namespace
+
+bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
+  std::string made;
+  return makeCopy(now, version, nullptr, made);
+}
+
+bool listPokemonSaveCopies(std::vector<SaveCopy>& copies) {
+  copies.clear();
+  if (!Storage.exists(SAVE_COPY_ROOT)) return true;
+  if (!forEachEntry(SAVE_COPY_ROOT, [&](const char* name, const bool isDirectory) {
+        const uint64_t stamp = isDirectory ? stampOf(name) : 0;
+        if (stamp != 0) copies.push_back(describeCopy(name, stamp));
+        return true;
+      })) {
+    LOG_ERR("PokemonSaveCopy", "Could not list the copies");
+    copies.clear();
+    return false;
+  }
+  std::sort(copies.begin(), copies.end(), [](const SaveCopy& a, const SaveCopy& b) { return a.number > b.number; });
+  return true;
+}
+
+SaveRestoreReport restorePokemonSave(const std::string& folder, const SaveCopyTime* now, const char* version) {
+  SaveRestoreReport report;
+  const std::string source = pathIn(SAVE_COPY_ROOT, folder.c_str());
+  std::vector<std::string> files;
+  uint64_t ignored = 0;
+  if (!listUsableCopy(folder, files) || !fingerprint(source, files, ignored)) {
+    LOG_ERR("PokemonSaveCopy", "Cannot restore %s", folder.c_str());
+    report.result = SaveRestoreResult::CopyUnusable;
+    return report;
+  }
+  CopyNote before = readCopyNote(BEFORE_NOTE);
+  CopyNote later = readCopyNote(LATER_NOTE);
+  if (before.state == NoteState::Unreadable || later.state == NoteState::Unreadable) {
+    LOG_ERR("PokemonSaveCopy", "Could not read the notes of an earlier restore");
+    report.result = SaveRestoreResult::CardUnreadable;
+    return report;
+  }
+
+  std::vector<std::string> current;
+  std::string saved = copyOfCurrentGame();
+  if ((saved.empty() && !makeCopy(now, version, folder.c_str(), saved)) ||
+      !Storage.ensureDirectoryExists(SAVE_DIRECTORY) || !listSaveFiles(SAVE_DIRECTORY, current)) {
+    report.result = SaveRestoreResult::CurrentGameNotSaved;
+    return report;
+  }
+  if (!hasMainSave(current)) saved.clear();  // copied, but not a game to go back to
+  if (!noteCopiesToKeep(saved, current, before, later)) {
+    LOG_ERR("PokemonSaveCopy", "Could not note which copies to keep");
+    report.result = SaveRestoreResult::CurrentGameNotSaved;
+    return report;
+  }
+
+  report.gameBefore = describeNoted(before);
+  report.gameLater = describeNoted(later);
+  if (!replaceGame(source, files, current, report.failedFile)) {
+    noteMix();
+    report.result = SaveRestoreResult::FileFailed;
+    return report;
+  }
+  // BEFORE_NOTE goes last: the others mean nothing without it.
+  removeNote(MIX_NOTE);
+  if (removeNote(LATER_NOTE)) removeNote(BEFORE_NOTE);
+  LOG_INF("PokemonSaveCopy", "Restored %u files from %s", static_cast<unsigned>(files.size()), folder.c_str());
+  report.result = SaveRestoreResult::Restored;
+  return report;
+}
+
 #if !defined(POKEMON_SERVICE_HOST_TEST)
+namespace {
+bool localTime(SaveCopyTime& now) {
+  ReadingStatsDateTime clock{};
+  if (!getCurrentLocalReadingStatsDateTime(clock)) return false;
+  now = {clock.date.year, clock.date.month, clock.date.day, clock.hour, clock.minute};
+  return true;
+}
+}  // namespace
+
 bool copyPokemonSaveBeforeUpdate() {
   if (!devicePokemonExtrasStore().isFeatureEnabled(extras::Feature::CopyBeforeUpdate)) return true;
-  ReadingStatsDateTime clock{};
   SaveCopyTime now{};
-  const bool clockValid = getCurrentLocalReadingStatsDateTime(clock);
-  if (clockValid) now = {clock.date.year, clock.date.month, clock.date.day, clock.hour, clock.minute};
-  return copyPokemonSave(clockValid ? &now : nullptr, AppVersion::version());
+  return copyPokemonSave(localTime(now) ? &now : nullptr, AppVersion::version());
+}
+
+SaveRestoreReport restorePokemonSave(const std::string& folder) {
+  SaveCopyTime now{};
+  return restorePokemonSave(folder, localTime(now) ? &now : nullptr, AppVersion::version());
 }
 #endif
 

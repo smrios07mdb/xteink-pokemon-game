@@ -98,6 +98,7 @@ class HalStorage {
     failDirectoryListing_.clear();
     failMakeDirectory_ = false;
     unreadableName_.clear();
+    unreadableFile_.clear();
     removeDirLimit_ = SIZE_MAX;
     writeLimit_ = SIZE_MAX;
     writtenBytes_ = 0;
@@ -143,6 +144,8 @@ class HalStorage {
   void setFailDirectoryListing(const char* path) { failDirectoryListing_ = path; }
   // getName() fails for this entry.
   void setUnreadableName(const char* path) { unreadableName_ = path; }
+  // read() fails for this file.
+  void setUnreadableFile(const char* path) { unreadableFile_ = path; }
   // removeDir() stops with an error after deleting this many files.
   void setRemoveDirLimit(const size_t files) { removeDirLimit_ = files; }
   const std::map<std::string, std::vector<uint8_t>>& files() const { return files_; }
@@ -223,7 +226,7 @@ class HalStorage {
     return allowed;
   }
   bool syncAllowed() const { return !failSync_; }
-  bool readAllowed() const { return !failRead_; }
+  bool readAllowed(const std::string& path) const { return !failRead_ && unreadableFile_ != path; }
 
   void fileClosed(const std::string& path) {
     auto found = openCounts_.find(path);
@@ -269,6 +272,7 @@ class HalStorage {
   std::string failDirectoryListing_{};
   bool failMakeDirectory_ = false;
   std::string unreadableName_{};
+  std::string unreadableFile_{};
   size_t removeDirLimit_ = SIZE_MAX;
   std::map<std::string, size_t> openCounts_{};
   size_t writeLimit_ = SIZE_MAX;
@@ -323,7 +327,7 @@ inline bool HalFile::seek(const size_t position) {
 }
 
 inline int HalFile::read(void* output, const size_t count) {
-  if (!open_ || !owner_->readAllowed() || position_ > bytes_->size()) return -1;
+  if (!open_ || !owner_->readAllowed(path_) || position_ > bytes_->size()) return -1;
   const size_t available = bytes_->size() - position_;
   const size_t copied = std::min(count, available);
   if (copied != 0) std::memcpy(output, bytes_->data() + position_, copied);
