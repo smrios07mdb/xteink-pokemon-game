@@ -169,6 +169,9 @@ class BuildIdentityTest(unittest.TestCase):
         for release, rc, expected in (("1.6.2", "", "1.6.2"),
                                        ("v1.6.3", "", "1.6.3"),
                                        ("1.6.2", "abc123", "1.6.1"),
+                                       ("2.1.0.7", "", "2.1.0.7"),
+                                       ("2.1.0.7.1", "", "unknown"),
+                                       ("2.1.0.7-PRIVATE", "", "unknown"),
                                        ("PRIVATE_VERSION", "", "unknown")):
             with patch.dict(os.environ, {"CROSSINK_RELEASE_VERSION": release, "CROSSINK_RC_HASH": rc}):
                 env = Env("default")
