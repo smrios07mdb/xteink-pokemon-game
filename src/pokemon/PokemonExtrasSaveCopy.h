@@ -51,6 +51,7 @@ enum class SaveRestoreResult : uint8_t {
   Restored,
   CopyUnusable,         // it cannot be read or has no main save; the game is as it was
   CurrentGameNotSaved,  // the game is as it was
+  CardUnreadable,       // the notes of an earlier try cannot be read; the game is as it was
   FileFailed,           // the game's files are a mix of old and restored
 };
 
@@ -60,6 +61,9 @@ struct SaveRestoreReport {
   // The copy of the game from before, for Restored and FileFailed. After failed
   // tries it is the one from before the first of them. No folder: there was no game.
   SaveCopy gameBefore;
+  // The copy of what it was at a later try, when the files had changed since the
+  // failed one. No folder: they had not.
+  SaveCopy gameLater;
 };
 
 // Puts the game back as it is in the copy `folder`. Copies the current game first,
@@ -67,10 +71,10 @@ struct SaveRestoreReport {
 // file of the copy over the game's own, compares it, and removes the game's other
 // pokemon-*.bin files. Stops at the first file that fails.
 //
-// After a failure the game's files are a mix. A note on the card then names the
-// copy of the game from before, and no copy routine deletes that copy until a
-// restore succeeds. No new copy is made when the newest one already has the same
-// files.
+// After a failure the game's files are a mix. Notes on the card then name the
+// copies in `gameBefore` and `gameLater`, and no copy routine deletes those until a
+// restore succeeds, or anything at all while a note cannot be read. No new copy is
+// made when the newest one already has the same files.
 //
 // The running game still holds the old save in memory and would write it back:
 // restart after Restored and after FileFailed.

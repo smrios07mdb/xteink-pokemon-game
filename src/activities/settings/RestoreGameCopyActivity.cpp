@@ -110,6 +110,8 @@ void RestoreGameCopyActivity::restore(const std::string& folder) {
       errorMessage = tr(STR_POKEMON_RESTORE_COPY_UNUSABLE);
     } else if (report.result == Result::CurrentGameNotSaved) {
       errorMessage = tr(STR_POKEMON_RESTORE_NOT_SAVED);
+    } else if (report.result == Result::CardUnreadable) {
+      errorMessage = tr(STR_POKEMON_RESTORE_CARD_UNREADABLE);
     } else if (report.result == Result::FileFailed) {
       char text[96];
       std::snprintf(text, sizeof(text), tr(STR_POKEMON_RESTORE_FILE_FAILED), report.failedFile.c_str());
@@ -118,8 +120,14 @@ void RestoreGameCopyActivity::restore(const std::string& folder) {
       if (report.gameBefore.folder.empty()) {
         errorMessage += tr(STR_POKEMON_RESTORE_TRY_AGAIN);
       } else {
-        char goBack[192];
-        std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK), copyLabel(report.gameBefore).c_str());
+        char goBack[256];
+        const std::string before = copyLabel(report.gameBefore);
+        if (report.gameLater.folder.empty()) {
+          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK), before.c_str());
+        } else {
+          std::snprintf(goBack, sizeof(goBack), tr(STR_POKEMON_RESTORE_GO_BACK_EITHER), before.c_str(),
+                        copyLabel(report.gameLater).c_str());
+        }
         errorMessage += goBack;
       }
     }

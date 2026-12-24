@@ -470,6 +470,151 @@ void failedRestoresInARowKeepTheGameFromBefore() {
   CHECK(restorePokemonSave(before, &later, "2.1.0").gameBefore.folder == "20270110-0905-2.1.0");
 }
 
+// One failed restore, at the file `name`.
+SaveRestoreReport failAt(const std::string& name, const std::string& folder, const int day) {
+  Storage.setCorruptNextWrite((LIVE + name).c_str(), 0);
+  const SaveCopyTime time{2027, 2, static_cast<uint8_t>(day), 9, 5};
+  const SaveRestoreReport report = restorePokemonSave(folder, &time, "2.1.0");
+  CHECK(report.result == SaveRestoreResult::FileFailed);
+  CHECK(report.failedFile == name);
+  return report;
+}
+
+std::string copyOfDay(const int day) { return "2027020" + std::to_string(day) + "-0905-2.1.0"; }
+
+void noNotesAreLeft() {
+  for (const char* note : {"restoring.txt", "restoring-later.txt", "restoring-mix.txt"}) {
+    CHECK(!Storage.exists((ROOT + note).c_str()));
+  }
+}
+
+void playingOnAfterAFailureNamesBothCopies() {
+  setUpCard();
+  CHECK(copyPokemonSave(&NOW, "2.1.0"));
+  playOn();
+  const auto first = liveGame();
+  CHECK(failAt("pokemon-b.bin", "20261223-0905-2.1.0", 1).gameLater.folder.empty());
+
+  put(LIVE + "pokemon-a.bin", {1, 2, 3});  // weeks of playing
+  const auto latest = liveGame();
+  SaveRestoreReport report = failAt("pokemon-b.bin", "20261223-0905-2.1.0", 2);
+  CHECK(report.gameBefore.folder == copyOfDay(1));
+  CHECK(report.gameLater.folder == copyOfDay(2));
+  // Failing again without playing names the same two.
+  for (int day = 3; day <= 6; ++day) {
+    report = failAt("pokemon-b.bin", "20261223-0905-2.1.0", day);
+    CHECK(report.gameBefore.folder == copyOfDay(1));
+    CHECK(report.gameLater.folder == copyOfDay(2));
+  }
+  // Updates delete neither.
+  for (int day = 1; day <= 7; ++day) {
+    const SaveCopyTime time{2027, 3, static_cast<uint8_t>(day), 8, 0};
+    CHECK(copyPokemonSave(&time, "2.1.0"));
+  }
+  CHECK(copyFolders().size() == 5);
+  CHECK(gameIn(copyOfDay(1)) == first);
+  CHECK(gameIn(copyOfDay(2)) == latest);
+  const SaveCopyTime last{2027, 4, 1, 8, 0};
+  CHECK(restorePokemonSave(copyOfDay(2), &last, "2.1.0").result == SaveRestoreResult::Restored);
+  CHECK(liveGame() == latest);
+  noNotesAreLeft();
+}
+
+// A power cut leaves no fingerprint: the first copy is still the one named first,
+// and a later copy already noted is not replaced by a copy of the mix.
+void aPowerCutKeepsTheNotedCopies() {
+  setUpCard();
+  CHECK(copyPokemonSave(&NOW, "2.1.0"));
+  playOn();
+  failAt("pokemon-b.bin", "20261223-0905-2.1.0", 1);
+  put(LIVE + "pokemon-a.bin", {1, 2, 3});
+  failAt("pokemon-b.bin", "20261223-0905-2.1.0", 2);
+  Storage.remove((ROOT + "restoring-mix.txt").c_str());
+  put(LIVE + "pokemon-hof-a.bin", {4});
+  const SaveRestoreReport report = failAt("pokemon-b.bin", "20261223-0905-2.1.0", 3);
+  CHECK(report.gameBefore.folder == copyOfDay(1));
+  CHECK(report.gameLater.folder == copyOfDay(2));
+}
+
+// The live folder has only side files: the main save was lost.
+void aLostMainSaveCanBeRestored() {
+  const auto loseMainSave = [] {
+    setUpCard();
+    for (int day = 1; day <= 5; ++day) {
+      const SaveCopyTime time{2026, 12, static_cast<uint8_t>(day), 8, 0};
+      CHECK(copyPokemonSave(&time, "2.1.0"));
+    }
+    Storage.remove((LIVE + "pokemon-a.bin").c_str());
+    Storage.remove((LIVE + "pokemon-b.bin").c_str());
+  };
+  setUpCard();
+  const auto good = liveGame();
+  loseMainSave();
+  CHECK(restorePokemonSave("20261203-0800-2.1.0", &NOW, "2.1.0").result == SaveRestoreResult::Restored);
+  CHECK(liveGame() == good);
+  noNotesAreLeft();
+
+  // A copy without a main save is never called the game from before, and retries
+  // take at most two places: the side files, then the mix.
+  loseMainSave();
+  std::set<std::string> afterTwo;
+  for (int day = 1; day <= 6; ++day) {
+    const SaveRestoreReport report = failAt("pokemon-b.bin", "20261203-0800-2.1.0", day);
+    CHECK(report.gameBefore.folder.empty() && report.gameLater.folder.empty());
+    if (day == 2) afterTwo = copyFolders();
+    if (day > 2) CHECK(copyFolders() == afterTwo);
+  }
+  CHECK(gameIn("20261205-0800-2.1.0") == good);
+  CHECK(restorePokemonSave("20261205-0800-2.1.0", &NOW, "2.1.0").result == SaveRestoreResult::Restored);
+  CHECK(liveGame() == good);
+}
+
+void leftoversOnAnEmptyCardAreNotAGame() {
+  for (const bool powerCut : {false, true}) {
+    setUpCard();
+    CHECK(copyPokemonSave(&NOW, "2.1.0"));
+    for (const std::string& name : SAVE_FILES) Storage.remove((LIVE + name).c_str());
+    for (int day = 1; day <= 3; ++day) {
+      const SaveRestoreReport report = failAt("pokemon-moves-b.bin", "20261223-0905-2.1.0", day);
+      CHECK(report.gameBefore.folder.empty() && report.gameLater.folder.empty());
+      if (powerCut) Storage.remove((ROOT + "restoring-mix.txt").c_str());
+    }
+    if (powerCut) continue;
+    // A new game played after that is one to go back to.
+    playOn();
+    CHECK(failAt("pokemon-moves-b.bin", "20261223-0905-2.1.0", 4).gameBefore.folder == copyOfDay(4));
+  }
+}
+
+// What an unreadable note protects may be the oldest copy: nothing is deleted, and
+// a restore stops before it writes.
+void anUnreadableNoteStopsEverything() {
+  const std::string source = "20261223-0905-2.1.0";
+  const auto check = [&](auto&& fail) {
+    setUpCard();
+    CHECK(copyPokemonSave(&NOW, "2.1.0"));
+    playOn();
+    failAt("pokemon-b.bin", source, 1);
+    put(LIVE + "pokemon-a.bin", {1, 2, 3});
+    failAt("pokemon-b.bin", source, 2);
+    put(LIVE + "pokemon-a.bin", {3, 2, 1});
+    fail();
+    const auto before = Storage.files();
+    CHECK(restorePokemonSave(source, &LATER, "2.1.0").result == SaveRestoreResult::CardUnreadable);
+    CHECK(Storage.files() == before);
+    const auto folders = copyFolders();
+    for (int day = 1; day <= 6; ++day) {
+      const SaveCopyTime time{2027, 3, static_cast<uint8_t>(day), 8, 0};
+      CHECK(copyPokemonSave(&time, "2.1.0"));
+    }
+    CHECK(copyFolders().size() == folders.size() + 6);
+  };
+  check([] { Storage.setUnreadableFile((ROOT + "restoring.txt").c_str()); });
+  check([] { Storage.setUnreadableFile((ROOT + "restoring-later.txt").c_str()); });
+  check([] { Storage.setUnreadableName((ROOT + "restoring.txt").c_str()); });
+  check([] { Storage.setFailDirectoryListing((ROOT + copyOfDay(1)).c_str()); });
+}
+
 // A note that names no copy on the card is not believed.
 void aNoteWithoutItsCopyIsIgnored() {
   for (const std::string& text :
@@ -500,6 +645,7 @@ void nothingChangesUnlessTheCurrentGameIsSaved() {
   // A copy that is gone, unreadable, or would leave the game without a save.
   check([] { Storage.removeDir((ROOT + NOW_FOLDER).c_str()); }, CopyUnusable);
   check([] { Storage.setFailRead(true); }, CopyUnusable);
+  check([] { Storage.setUnreadableFile((ROOT + NOW_FOLDER + "/pokemon-moves-b.bin").c_str()); }, CopyUnusable);
   check([] { Storage.setFailDirectoryListing((ROOT + NOW_FOLDER).c_str()); }, CopyUnusable);
   check([] { Storage.setUnreadableName((ROOT + NOW_FOLDER + "/pokemon-moves-a.bin").c_str()); }, CopyUnusable);
   check(
@@ -573,6 +719,11 @@ int main() {
   aFailedFileIsReported();
   failedRestoresInARowKeepTheGameFromBefore();
   aNoteWithoutItsCopyIsIgnored();
+  playingOnAfterAFailureNamesBothCopies();
+  aPowerCutKeepsTheNotedCopies();
+  aLostMainSaveCanBeRestored();
+  leftoversOnAnEmptyCardAreNotAGame();
+  anUnreadableNoteStopsEverything();
   nothingChangesUnlessTheCurrentGameIsSaved();
   theRestoredCopyIsNeverDeleted();
   theCopiesAreListedNewestFirst();

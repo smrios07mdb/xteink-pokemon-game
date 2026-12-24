@@ -51,11 +51,21 @@ version. One made without a clock shows its number instead of a date.
 If a file fails, the screen names it, says which copy is the game from before, and asks to restore that one.
 Every way out of that screen restarts.
 
-The game's files are then a mix of old and restored ones. `/.crosspoint-backups/restoring.txt` is written before
-the first file and holds the folder name of the game from before. While it is there, that copy is never deleted,
-also not by a copy before an update, and another failure still names it. A restore that succeeds removes the
-note. A power cut halfway leaves it too. Restoring again without playing in between makes no new copy when the
-newest one already has the same files, so the mix takes one of the five places, however often it fails.
+The game's files are then a mix of old and restored ones. Three small notes in `/.crosspoint-backups/` keep
+track of that until a restore succeeds:
+
+- `restoring.txt`: the copy of the game from before the first try, or `none` when there was no game. It is
+  written before the first file, so a power cut halfway leaves it too.
+- `restoring-mix.txt`: a fingerprint of the files as the failed try left them.
+- `restoring-later.txt`: if the files changed since then, the copy of what they were at the next try. Playing
+  changes them, but so can just opening Pokémon, so the screen then names both copies.
+
+The copies in the notes are never deleted, also not by a copy before an update. If a note cannot be read, no
+copy is deleted and a restore stops before it writes anything. With `none`, leftover files of a failed try are
+not called the game from before: the screen says to try again.
+
+Restoring again without playing in between makes no new copy when the newest one already has the same files, so
+the mix takes one of the five places, however often it fails.
 
 Every file of the copy is read once first. A copy that cannot be read to its end, or has no main save, is
 refused before anything is written. Reading stats and
