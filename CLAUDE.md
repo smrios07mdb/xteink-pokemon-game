@@ -2,35 +2,60 @@
 
 ## This fork: Extras (read first)
 
-This is a personal fork for one Xteink X4 Pro. It adds eight game features called "Extras".
+This is a personal fork for one Xteink X4 Pro. It adds 13 game features called "Extras".
 Before changing anything, read [docs/extras/PLAN.md](docs/extras/PLAN.md) and
 [docs/extras/SAVE-SAFETY.md](docs/extras/SAVE-SAFETY.md). The safety rules there are hard limits:
 no changes to existing save or stats formats, reading stats are read-only, all extras code sits
 behind `CROSSINK_POKEMON_EXTRAS`, and all extras state lives in `/.crosspoint/pokemon-extras-{a,b}.bin`.
 Work happens on `extras`; `main` mirrors upstream.
 
-## Every session (this fork)
+## Rules
 
-- GitHub is the source of truth; Sergio works this repo from two Claude accounts, so progress goes in
-  `docs/extras/PROGRESS.md`, not only in a chat. Work on a branch off `extras`, one concern per PR.
-- Upstream's handoff notes (freeink-sdk subtree, building and testing, machine setup, where things stand)
-  are in [docs/extras/UPSTREAM-HANDOFF.md](docs/extras/UPSTREAM-HANDOFF.md): read them by section, only
-  when the task touches them. Mac build notes for this fork: `docs/extras/PROGRESS.md`.
-- Edit files with targeted edits; rewrite a whole file only when creating it. Read `CHANGELOG.md` (150 KB)
-  by section only.
+- **Never merge.** Sergio merges.
+- **Pull requests go to `extras` only**, from a branch off `extras`, one concern each. Never commit to
+  `extras` or `main`.
+- **Never flash the device.** Sergio flashes, with [docs/extras/FLASH-LIST.md](docs/extras/FLASH-LIST.md).
+- **Shared notes:** a feature pull request does not edit `docs/extras/PROGRESS.md`. Its row goes in the
+  pull request description under "Notes for the tidy pass", and a tidy pass folds rows in.
+- The repo is public: put nothing private in files, commits or pull requests.
+
+## Commands
+
+From the repo root. These run on the Mac or Linux:
+
+```sh
+python3 scripts/gen_i18n.py lib/I18n/translations lib/I18n/         # i18n headers, first
+cmake -S test -B build/extras-tests -DCMAKE_BUILD_TYPE=Release      # configure host tests
+cmake --build build/extras-tests -j 8 --target PokemonServiceTest   # build one test
+scripts/extras/check.sh    # the three steps, then build and run every Pokémon test, as CI does
+```
+
+The full suite (`cmake --build build/extras-tests -j 8 -- -k`, then `ctest --test-dir build/extras-tests`)
+has 3 known Mac failures: `LanguageCacheTest` and `AssetDownloadTest` do not compile,
+`I18nTranslationTest` finds missing Vietnamese strings.
+
+These need the Mac (or GitHub CI): cloud workspaces cannot reach the PlatformIO registry.
+
+```sh
+PLATFORMIO_BUILD_FLAGS=-Wno-c++11-narrowing pio run -e pokemon-x4-pro-simulator   # flag: Mac only
+python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator            # reader
+python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator --pokemon  # game
+pio run -e pokemon-x4-pro     # firmware: .pio/build/pokemon-x4-pro/firmware-x4-pro.bin
+```
+
+- `--pokemon` needs art in `fs_/pokemon`: unzip the pack pinned in `.github/workflows/extras-checks.yml`
+  into `fs_/`, once.
+- A firmware build deletes the simulator build: rebuild it before a smoke test.
+- Setup and fixes: [docs/extras/BUILD-NOTES.md](docs/extras/BUILD-NOTES.md).
+
+## Working notes
+
+- [docs/extras/UPSTREAM-HANDOFF.md](docs/extras/UPSTREAM-HANDOFF.md) has upstream's notes (freeink-sdk
+  subtree, machine setup): read by section, only when the task needs it. Its conventions are upstream's;
+  the rules above win.
+- Edit files with targeted edits. Read `CHANGELOG.md` (150 KB) by section only.
 - Upstream sync: when a merge from `main` changes upstream's `CLAUDE.md`, keep this file and copy
   upstream's new text into `docs/extras/UPSTREAM-HANDOFF.md`.
-
-## Handing off to the other account
-Memory and chats do not cross accounts; only GitHub does. Hand off before switching accounts, when a usage limit is close (not after), and at the end of any session that leaves a branch open.
-1. Commit and push the branch, half-done work included (`wip: <what>`; never to `extras` or `main`). If there is no PR yet, open a draft one.
-2. In `docs/extras/PROGRESS.md` on that branch, write an "In flight" section at the top: Next, Model at effort, and Where (the other account); branch and draft PR; what is done and checked; what is half done; any decision made only in chat. Five lines or fewer.
-3. End the reply with the prompt Sergio pastes on the other account:
-
-       Run in: <surface, other account> · Model: <model> at <effort>
-       Resume smrios07mdb/xteink-pokemon-game on branch <branch>: read "In flight" in `docs/extras/PROGRESS.md` there and continue from it.
-
-After the push, the handing account leaves the branch alone. A session switches branch only when its prompt names one. Chat without a shell writes the file through the repos connector. When the work is done, delete "In flight", and have Sergio click "Ready for review" on the draft PR on github.com (the repos connector can't).
 
 ## Constraints that still bite
 
