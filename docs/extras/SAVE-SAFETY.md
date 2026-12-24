@@ -14,6 +14,8 @@ can return to upstream firmware at any time with both intact.
 Extras writes exactly one new pair: `pokemon-extras-a.bin` / `pokemon-extras-b.bin`.
 It also adds lines to `extras-health.txt`, a text log of free stack and heap (at most 4 KB). That is not
 a save file: nothing reads it back, and it can be deleted at any time.
+Before a firmware update it copies `pokemon-*.bin`, opened read-only, into `/.crosspoint-backups/`, outside
+`/.crosspoint/`. That is the only folder where extras deletes anything: copies older than the newest five.
 
 ## Rules
 

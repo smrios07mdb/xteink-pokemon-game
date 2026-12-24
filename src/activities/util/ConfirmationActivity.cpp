@@ -33,7 +33,7 @@ void ConfirmationActivity::onEnter() {
     setResult(std::move(res));
     finish();
   });
-  confirmPopup.setPrimaryOptionIndex(1);
+  confirmPopup.setPrimaryOptionIndex(cancelIsPrimary ? 0 : 1);
 
   requestUpdate(true);
 }

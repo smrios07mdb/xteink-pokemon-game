@@ -4,7 +4,7 @@ Personal fork of `thebitsworld/xteink-pokemon-game` for one device: Sergio's Xte
 Base: upstream `main` at `ace5fe0` (v2.1.0, 2026-11). Written 2026-11-13.
 
 "Extras" is the name for everything this fork adds. Eight features were built in five milestones
-(after M0 setup), and five more followed (11 to 15).
+(after M0 setup), and six more followed (11 to 16).
 
 **Read [SAVE-SAFETY.md](SAVE-SAFETY.md) before writing any code. Its rules override every spec.**
 
@@ -25,10 +25,11 @@ Base: upstream `main` at `ace5fe0` (v2.1.0, 2026-11). Written 2026-11-13.
 | 13 | Traders | [features/13-traders.md](features/13-traders.md) | After M5 |
 | 14 | Safari Zone | [features/14-safari-zone.md](features/14-safari-zone.md) | After M5 |
 | 15 | Awards | [features/15-awards.md](features/15-awards.md) | After M5 |
+| 16 | Copy before update | [features/16-copy-before-update.md](features/16-copy-before-update.md) | After M5 |
 
 (Numbers 1 to 10 match the original pitch. Feature 4, "books as routes", was not selected. Feature 9,
 Nuzlocke, is deferred: its draft spec is parked in [deferred/09-nuzlocke.md](deferred/09-nuzlocke.md)
-and must not be built until Sergio asks for it. None of 11 to 15 was dropped.)
+and must not be built until Sergio asks for it. None of 11 to 16 was dropped.)
 
 ## Architecture
 

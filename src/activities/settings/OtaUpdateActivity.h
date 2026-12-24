@@ -13,6 +13,9 @@ class OtaUpdateActivity : public Activity {
     WIFI_SELECTION,
     CHECKING_FOR_UPDATE,
     WAITING_CONFIRMATION,
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    ASKING_WITHOUT_SAVE_COPY,  // Extras: only the header, behind the question
+#endif
     UPDATE_IN_PROGRESS,
     NO_UPDATE,
     FAILED,
@@ -31,6 +34,11 @@ class OtaUpdateActivity : public Activity {
 
   void onWifiSelectionComplete(bool success);
   void runUpdateInstall();
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  // Extras: set by a Yes to "Update anyway?", for one update.
+  bool updateWithoutSaveCopy = false;
+  void askUpdateWithoutSaveCopy();
+#endif
 
  public:
   explicit OtaUpdateActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)

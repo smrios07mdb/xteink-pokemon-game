@@ -25,7 +25,8 @@ GitHub builds the firmware after every merge into `extras`. No Mac build is need
 1. Copy `extras-<commit>.bin` to the card's top folder. Keep the older `.bin` files there.
 2. Eject the card on the Mac.
 3. Open **Settings > System > SD Card Firmware Update** and pick `extras-<commit>.bin`.
-4. Check the name, confirm, and do not power off.
+4. Check the name, confirm, and do not power off. The reader first copies the game to
+   `/.crosspoint-backups/` on the card. If it says it could not, choose **No** and look at the card first.
 5. After the restart, About shows `2.1.0-dev+extras` and the same commit as the file name.
 
 ## 3. What to try
@@ -64,3 +65,26 @@ Switches are in **Pokémon > Settings > Extras**. All start on, except Party sle
   saves no extras progress until you flash the new file again. Upstream firmware ignores that file.
 - If the save looks wrong, turn the reader off, put the card in a card reader and run
   `scripts/extras/restore_sd_save.sh ~/x4pro-backups/<timestamp> /Volumes/<SD>`.
+
+## Going back to a copy of the game
+
+Before each update the reader copies the game to `/.crosspoint-backups/<date>-<version>/` on the card. It
+keeps the newest five. The version is the one that made the copy. Use one if the game looks wrong after an
+update and the Mac backup is older. Reading stats are not in it and stay as they are.
+
+1. Turn the reader off and put the card in a card reader. In Terminal, set the card's name:
+   `SD=/Volumes/<SD>`
+2. List the copies, newest last. The names start with a dot, so Finder hides the folder.
+   `ls "$SD/.crosspoint-backups"`
+3. Set the one you want: `COPY="$SD/.crosspoint-backups/<folder>"`. Check that `ls "$COPY"` lists
+   `pokemon-a.bin` or `pokemon-b.bin`. Go on only if it does.
+4. Back up the card as it is now. Go on only if this prints `Backup OK`:
+   `scripts/extras/backup_sd_save.sh "$SD" ~/x4pro-backups`
+5. Take the current game files off the card, then put the copy in place. Both steps are needed: the game
+   uses the newest file it finds, so a file left behind could win over the copy.
+   `rm "$SD"/.crosspoint/pokemon-*.bin`
+   `cp "$COPY"/pokemon-*.bin "$SD/.crosspoint/"`
+6. Eject the card, put it back and open Pokémon.
+
+If the clock was not set, a folder starts with a number like `00000000-0001`. A higher number is always a
+later copy. Ignore a folder called `unfinished`: it is a copy that a power cut stopped.
