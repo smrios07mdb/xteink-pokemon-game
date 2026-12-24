@@ -4,6 +4,8 @@ GitHub builds the firmware after every merge into `extras`. No Mac build is need
 
 ## Get the file
 
+Use only the build after the stack fix, or a newer GitHub build.
+
 1. Sign in to GitHub and open the repo's
    [Extras checks runs on `extras`](https://github.com/smrios07mdb/xteink-pokemon-game/actions/workflows/extras-checks.yml?query=branch%3Aextras+event%3Apush).
 2. Open the newest run with a green check. Its summary shows the size, bytes free and SHA-256.
@@ -55,12 +57,15 @@ Switches are in **Pokémon > Settings > Extras**. All start on, except Party sle
 
 ## Going back to the earlier firmware
 
-- Use **SD Card Firmware Update** again and pick the file you flashed before this one. Its name
-  should carry the commit you wrote down.
-- If it is not on the card, copy one from the Mac. The last build made on the Mac is
-  `~/.ao/data/artifacts/pokemon-14/extras-quick-1d4f4380.bin`. The M4 extras build is
-  `~/x4pro-backups/x4pro-20261116-155059/m4-extras-1203dca4.bin`. Upstream's is
-  `~/x4pro-backups/x4pro-20261113-213217/xteink-pokemon-x4-pro-firmware-v2.1.0.bin`.
+- Skip the Dec 22 Mac build, `extras-quick-1d4f4380.bin`, and never flash it: it was made before the
+  fixes for a larger extras file and for stack use.
+- Use **SD Card Firmware Update** again. These are safe to go back to, in this order:
+  1. The file you flashed just before this one, if it is a GitHub build made after both fixes. Its
+     name should carry the commit you wrote down.
+  2. The M4 extras build, `~/x4pro-backups/x4pro-20261116-155059/m4-extras-1203dca4.bin`.
+  3. Upstream's v2.1.0 file,
+     `~/x4pro-backups/x4pro-20261113-213217/xteink-pokemon-x4-pro-firmware-v2.1.0.bin`.
+- If the file you pick is not on the card, copy it from the Mac.
 - The earlier extras build will not overwrite the newer extras file. It runs on default switches and
   saves no extras progress until you flash the new file again. Upstream firmware ignores that file.
 - If the save looks wrong, turn the reader off, put the card in a card reader and run
