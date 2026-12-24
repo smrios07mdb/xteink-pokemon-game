@@ -1,0 +1,39 @@
+# Copy before update
+
+The reader saves a copy of the game on its own card just before it installs new firmware.
+
+- **When**: after you confirm an update, from the card or over Wi-Fi, and before anything is installed.
+- **What**: every `/.crosspoint/pokemon-*.bin` file. That is the main save, moves, battle, hidden stats,
+  Hall of Fame and extras, both the A and B file of each. Reading stats and sync files are not copied.
+- **Where**: `/.crosspoint-backups/<yyyymmdd-hhmm>-<version>/`. The version is the one running before
+  the update.
+- **How many**: the newest five. Older ones are deleted after a new copy is complete.
+- **If it fails**: "Could not save a copy of your game. Update anyway?" No is the default. Back, or a tap
+  outside the question, is also No.
+- **No game on the card**: nothing is copied and the update goes on.
+- Switch: **Pokémon > Settings > Extras > Copy before update**, on by default. It is switch 14 of 16, so
+  the extras file stays version 6.
+
+It is a small safety net on the same card. The full backup on the Mac ([FLASH-LIST](../FLASH-LIST.md),
+section 1) also covers a lost or broken card, and the reading stats.
+
+## The number in front
+
+The firmware keeps no count of its starts, so there is no boot counter to use when the clock is not set.
+The copy then takes the number of the newest copy plus one, starting at `00000000-0001`. The same happens
+when the clock is not past the newest copy: two copies in one minute, or a clock turned back. So a higher
+number is always a later copy, and "the newest five" is right with or without a clock.
+
+## Save safety
+
+- The game's files are opened read-only.
+- Each file is written, closed, then read back and compared with its source.
+- A copy is made in `/.crosspoint-backups/unfinished` and gets its dated name only when every file is
+  right. An old copy is moved back to `unfinished` before it is deleted. A dated folder is therefore always
+  complete. After a power cut the next copy clears `unfinished`.
+- Only folders with a number in front, inside `/.crosspoint-backups/`, are ever deleted. A folder you put
+  there yourself under another name stays.
+- If a copy fails, no old copy is deleted.
+
+Restoring is done on the Mac: [FLASH-LIST](../FLASH-LIST.md), "Going back to a copy of the game".
+A restore screen on the reader is not built.

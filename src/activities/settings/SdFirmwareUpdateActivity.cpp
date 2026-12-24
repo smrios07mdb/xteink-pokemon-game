@@ -7,13 +7,17 @@
 #include <Logging.h>
 #include <esp_ota_ops.h>
 
+#include <utility>
+
 #include "MappedInputManager.h"
+#include "SaveCopyFailedPrompt.h"
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/FirmwareFlasher.h"
+#include "pokemon/PokemonExtrasSaveCopy.h"
 
 void SdFirmwareUpdateActivity::onEnter() {
   Activity::onEnter();
@@ -148,8 +152,29 @@ void SdFirmwareUpdateActivity::onConfirmationResult(const ActivityResult& result
     lastRenderedPercent = 101;
   }
   requestUpdateAndWait();
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (!std::exchange(updateWithoutSaveCopy, false) && !pokemon::copyPokemonSaveBeforeUpdate()) {
+    askUpdateWithoutSaveCopy();
+    return;
+  }
+#endif
   performUpdate();
 }
+
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+void SdFirmwareUpdateActivity::askUpdateWithoutSaveCopy() {
+  {
+    RenderLock lock(*this);
+    state = State::CONFIRMING;
+  }
+  // Takes the progress bar off the screen behind the question.
+  requestUpdateAndWait();
+  startActivityForResult(makeSaveCopyFailedPrompt(renderer, mappedInput), [this](const ActivityResult& result) {
+    updateWithoutSaveCopy = !result.isCancelled;
+    onConfirmationResult(result);
+  });
+}
+#endif
 
 void SdFirmwareUpdateActivity::performUpdate() {
   LOG_INF("FW", "SD update: %s (%u bytes)", firmwarePath.c_str(), static_cast<unsigned>(firmwareSize));

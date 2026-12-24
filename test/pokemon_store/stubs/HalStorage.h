@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,11 @@ class HalFile {
   bool close();
   bool isOpen() const { return open_; }
   explicit operator bool() const { return open_; }
+  bool isDirectory() const { return open_ && directory_; }
+  size_t getName(char* name, size_t size) const;
+  HalFile openNextFile();
+  bool allocationFailed() const { return false; }
+  bool iterationFailed() const { return iterationFailed_; }
 
  private:
   friend class HalStorage;
@@ -52,6 +58,10 @@ class HalFile {
     position_ = other.position_;
     writable_ = other.writable_;
     open_ = other.open_;
+    directory_ = other.directory_;
+    iterationFailed_ = other.iterationFailed_;
+    children_ = std::move(other.children_);
+    nextChild_ = other.nextChild_;
     other.owner_ = nullptr;
     other.bytes_ = nullptr;
     other.position_ = 0;
@@ -65,6 +75,10 @@ class HalFile {
   size_t position_ = 0;
   bool writable_ = false;
   bool open_ = false;
+  bool directory_ = false;
+  bool iterationFailed_ = false;
+  std::vector<std::string> children_{};  // full paths, when this is a folder
+  size_t nextChild_ = 0;
 };
 
 using FsFile = HalFile;
@@ -79,6 +93,12 @@ class HalStorage {
   void clear() {
     files_.clear();
     openCounts_.clear();
+    directories_.clear();
+    writtenPaths_.clear();
+    failDirectoryListing_.clear();
+    failMakeDirectory_ = false;
+    unreadableName_.clear();
+    removeDirLimit_ = SIZE_MAX;
     writeLimit_ = SIZE_MAX;
     writtenBytes_ = 0;
     failSync_ = false;
@@ -118,11 +138,60 @@ class HalStorage {
     corruptNextWriteOffset_ = offset;
   }
 
-  bool ensureDirectoryExists(const char*) { return true; }
-  bool exists(const char* path) const { return files_.find(path) != files_.end(); }
-  bool remove(const char* path) { return !failRemove_ && files_.erase(path) != 0; }
+  void setFailMakeDirectory(const bool fail) { failMakeDirectory_ = fail; }
+  // Listing this folder stops with a read error after its first entry.
+  void setFailDirectoryListing(const char* path) { failDirectoryListing_ = path; }
+  // getName() fails for this entry.
+  void setUnreadableName(const char* path) { unreadableName_ = path; }
+  // removeDir() stops with an error after deleting this many files.
+  void setRemoveDirLimit(const size_t files) { removeDirLimit_ = files; }
+  const std::map<std::string, std::vector<uint8_t>>& files() const { return files_; }
+  // Every path opened for writing, removed or renamed since clear() or forgetWrittenPaths().
+  const std::set<std::string>& writtenPaths() const { return writtenPaths_; }
+  void forgetWrittenPaths() { writtenPaths_.clear(); }
+
+  // Folders exist once made here, or while a file is inside them.
+  bool ensureDirectoryExists(const char* path) {
+    if (failMakeDirectory_ || files_.find(path) != files_.end()) return false;
+    directories_.insert(path);
+    return true;
+  }
+  bool isDirectory(const std::string& path) const {
+    const std::string prefix = path + "/";
+    const auto file = files_.lower_bound(prefix);
+    return directories_.count(path) != 0 ||
+           (file != files_.end() && file->first.compare(0, prefix.size(), prefix) == 0);
+  }
+  bool removeDir(const char* path) {
+    if (failRemove_ || !isDirectory(path)) return false;
+    const std::string prefix = std::string(path) + "/";
+    size_t removed = 0;
+    bool stopped = false;
+    std::erase_if(files_, [&](const auto& file) {
+      if (file.first.compare(0, prefix.size(), prefix) != 0) return false;
+      stopped = stopped || removed == removeDirLimit_;
+      if (stopped) return false;
+      ++removed;
+      writtenPaths_.insert(file.first);
+      return true;
+    });
+    if (stopped) return false;
+    std::erase_if(directories_, [&](const std::string& directory) {
+      return directory == path || directory.compare(0, prefix.size(), prefix) == 0;
+    });
+    writtenPaths_.insert(path);
+    return true;
+  }
+  bool exists(const char* path) const { return files_.find(path) != files_.end() || isDirectory(path); }
+  bool remove(const char* path) {
+    writtenPaths_.insert(path);
+    return !failRemove_ && files_.erase(path) != 0;
+  }
   bool rename(const char* oldPath, const char* newPath) {
     if (failRename_ || exists(newPath)) return false;
+    writtenPaths_.insert(oldPath);
+    writtenPaths_.insert(newPath);
+    if (isDirectory(oldPath)) return renameDirectory(oldPath, newPath);
     auto found = files_.find(oldPath);
     if (found == files_.end() || openCounts_[oldPath] != 0) return false;
     files_.emplace(newPath, std::move(found->second));
@@ -137,9 +206,11 @@ class HalStorage {
     if (writable && failWritableOpen_) return {};
     auto found = files_.find(key);
     if (found == files_.end()) {
+      if (isDirectory(key)) return writable ? HalFile() : openDirectory(key);
       if ((flags & O_CREAT) == 0) return {};
       found = files_.try_emplace(key).first;
     }
+    if (writable) writtenPaths_.insert(key);
     if ((flags & O_TRUNC) != 0) found->second.clear();
     ++openCounts_[key];
     return HalFile(this, key, &found->second, writable);
@@ -160,7 +231,45 @@ class HalStorage {
   }
 
  private:
+  bool renameDirectory(const std::string& from, const std::string& to) {
+    const std::string prefix = from + "/";
+    std::map<std::string, std::vector<uint8_t>> moved;
+    for (auto file = files_.begin(); file != files_.end();) {
+      if (file->first.compare(0, prefix.size(), prefix) != 0) {
+        ++file;
+        continue;
+      }
+      moved.emplace(to + "/" + file->first.substr(prefix.size()), std::move(file->second));
+      file = files_.erase(file);
+    }
+    files_.merge(moved);
+    directories_.erase(from);
+    directories_.insert(to);
+    return true;
+  }
+  HalFile openDirectory(const std::string& path) {
+    const std::string prefix = path + "/";
+    std::set<std::string> children;
+    const auto add = [&](const std::string& entry) {
+      if (entry.compare(0, prefix.size(), prefix) == 0)
+        children.insert(entry.substr(0, entry.find('/', prefix.size())));
+    };
+    for (const auto& file : files_) add(file.first);
+    for (const std::string& directory : directories_) add(directory);
+    ++openCounts_[path];
+    HalFile opened(this, path, nullptr, false);
+    opened.directory_ = true;
+    opened.children_.assign(children.begin(), children.end());
+    return opened;
+  }
+
   std::map<std::string, std::vector<uint8_t>> files_{};
+  std::set<std::string> directories_{};
+  std::set<std::string> writtenPaths_{};
+  std::string failDirectoryListing_{};
+  bool failMakeDirectory_ = false;
+  std::string unreadableName_{};
+  size_t removeDirLimit_ = SIZE_MAX;
   std::map<std::string, size_t> openCounts_{};
   size_t writeLimit_ = SIZE_MAX;
   size_t writtenBytes_ = 0;
@@ -173,6 +282,8 @@ class HalStorage {
   size_t corruptNextWriteOffset_ = 0;
 
  public:
+  bool nameUnreadable(const std::string& path) const { return unreadableName_ == path; }
+  bool listingFails(const std::string& path) const { return failDirectoryListing_ == path; }
   // Called by HalFile::write() below - not part of the test-facing API.
   void maybeCorruptWrite(const std::string& path, std::vector<uint8_t>& bytes, const size_t writeStart,
                          const size_t writeLen) {
@@ -186,7 +297,24 @@ class HalStorage {
 
 #define Storage HalStorage::getInstance()
 
-inline uint64_t HalFile::fileSize64() const { return open_ ? bytes_->size() : 0; }
+inline uint64_t HalFile::fileSize64() const { return open_ && bytes_ != nullptr ? bytes_->size() : 0; }
+
+// 0, like SdFat, when the name does not fit.
+inline size_t HalFile::getName(char* name, const size_t size) const {
+  const std::string base = path_.substr(path_.rfind('/') + 1);
+  if (!open_ || base.size() + 1 > size || owner_->nameUnreadable(path_)) return 0;
+  std::memcpy(name, base.c_str(), base.size() + 1);
+  return base.size();
+}
+
+inline HalFile HalFile::openNextFile() {
+  if (!isDirectory() || nextChild_ >= children_.size()) return {};
+  if (nextChild_ == 1 && owner_->listingFails(path_)) {
+    iterationFailed_ = true;
+    return {};
+  }
+  return owner_->open(children_[nextChild_++].c_str());
+}
 
 inline bool HalFile::seek(const size_t position) {
   if (!open_ || position > bytes_->size()) return false;

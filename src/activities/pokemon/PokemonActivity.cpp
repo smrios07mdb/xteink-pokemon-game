@@ -116,6 +116,8 @@ const char* extrasFeatureLabel(const int index) {
       return tr(STR_POKEMON_SAFARI_ZONE);
     case pokemon::extras::Feature::Awards:
       return tr(STR_POKEMON_EXTRAS_AWARDS);
+    case pokemon::extras::Feature::CopyBeforeUpdate:
+      return tr(STR_POKEMON_EXTRAS_COPY_BEFORE_UPDATE);
   }
   return "";
 }
