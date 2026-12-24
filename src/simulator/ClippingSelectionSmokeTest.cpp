@@ -621,6 +621,14 @@ bool ClippingSelectionSmokeTest::tick() {
         --stage;
         break;
       }
+      {
+        // The cross-page clipping left the reader on the chapter's last page. Go back to one with a next page.
+        RenderLock lock;
+        require(reader->section && reader->section->pageCount > 1, "Fixture chapter has only one page");
+        if (reader->section->currentPage + 1 >= reader->section->pageCount) {
+          reader->section->currentPage = reader->section->pageCount - 2;
+        }
+      }
       reader->openWordSelect(false);
       stage = 90;
       break;
