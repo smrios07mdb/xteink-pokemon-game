@@ -11,6 +11,7 @@
 #include "ClippingStore.h"
 #include "Epub/Section.h"
 #include "activities/ActivityManager.h"
+#include "activities/reader/DictionaryDefinitionActivity.h"
 #include "activities/reader/DictionaryWordSelectActivity.h"
 #include "activities/reader/EpubReaderActivity.h"
 
@@ -195,10 +196,12 @@ bool ClippingSelectionSmokeTest::tick() {
   static DictionaryClippingRequest savedCrossPageRequest;
   static DictionaryWordSelectActivity::ReaderPageLoadFn originalPageLoad = nullptr;
   static int x = 0, y = 0, initialIndex = 0;
+  static int lookupWaits = 0, closeWaits = 0;
   if (millis() - lastStep < 250 || RenderLock::peek()) return false;
   lastStep = millis();
   auto* reader = dynamic_cast<EpubReaderActivity*>(activityManager.simulatorCurrentActivity());
   auto* selection = dynamic_cast<DictionaryWordSelectActivity*>(activityManager.simulatorCurrentActivity());
+  auto* definition = dynamic_cast<DictionaryDefinitionActivity*>(activityManager.simulatorCurrentActivity());
   const auto press = [&](const TextSelectionOverlay::Rect rect) {
     x = rect.x + rect.width / 2;
     y = rect.y + rect.height / 2;
@@ -364,10 +367,19 @@ bool ClippingSelectionSmokeTest::tick() {
       reader->openWordSelect(false);
       break;
     case 24:
-      actionsReady();
-      require(selection->touchLookupEnabled_, "Installed dictionary lookup disabled");
-      capture("clip-actions-lookup");
-      press(selection->touchSelectionLayout().actions[0]);
+      // With a dictionary, lifting the finger opens the definition without the toolbar.
+      require(!selection || !selection->touchSelectionActive_, "Toolbar shown although a dictionary is active");
+      if (!definition || definition->closeButtonRect_.width == 0) {
+        require(++lookupWaits < 40, "Lifting the finger did not open the definition");
+        --stage;
+        break;
+      }
+      require(definition->hasClippingRequest_, "Definition lost the selected range for Create Clipping");
+      capture("definition-close-button");
+      x = definition->closeButtonRect_.x + definition->closeButtonRect_.width / 2;
+      y = definition->closeButtonRect_.y + definition->closeButtonRect_.height / 2;
+      require(definition->modalContains(x, y), "Close button is outside the definition");
+      mappedInputManager.simulatorInjectTouchDown(x, y);
       break;
     case 40: {
       require(selection && selection->hasNextReaderPage_, "Fixture has no next reader page");
@@ -537,9 +549,11 @@ bool ClippingSelectionSmokeTest::tick() {
       stage = 40;
       break;
     case 26:
-      require((selection && selection->controller.isActive()) ||
-                  activityManager.isCurrentActivityNamed("DictionaryDefinition"),
-              "Lookup action did not start dictionary flow");
+      if (!reader) {
+        require(++closeWaits < 40, "Close button did not return to the reader");
+        --stage;
+        break;
+      }
       require(CLIPPINGS.clippingCount() == initialCount + 2, "Other actions unexpectedly saved a clipping");
       return true;
   }

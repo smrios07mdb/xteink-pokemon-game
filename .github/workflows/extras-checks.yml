@@ -146,6 +146,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator --pokemon
 
+      - name: Smoke test, touch selection and lookup
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator --clipping-selection
+
   # The same simulator again, so a smoke failure and a moved screen show apart.
   extras-screens:
     runs-on: ubuntu-latest

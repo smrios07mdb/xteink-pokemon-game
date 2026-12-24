@@ -1225,8 +1225,9 @@ void DictionaryDefinitionActivity::loop() {
     DictUtils::cancelAndFinish(*this);
     return;
   }
-  if (!hasModalBackground() && mappedInput.hasTouch() && mappedInput.wasScreenTapped(modalTouchX, modalTouchY) &&
-      closeButtonContains(modalTouchX, modalTouchY)) {
+  // A lookup or its prompts cover the whole screen here, so the X is not visible then.
+  if (!hasModalBackground() && !controller.isActive() && mappedInput.hasTouch() &&
+      mappedInput.wasScreenTapped(modalTouchX, modalTouchY) && closeButtonContains(modalTouchX, modalTouchY)) {
     DictUtils::cancelAndFinish(*this);
     return;
   }
@@ -1537,13 +1538,14 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
   }
 
   int titleRight = headerRect.x + headerRect.width;
+  bool closeButtonDrawn = false;
 #if CROSSINK_APP_CAP_TOUCH
   // Fork: small X at the right end of the header row; tap target is larger than the glyph.
   closeButtonRect_ = Rect{0, 0, 0, 0};
   if (mappedInput.hasTouch() && !isWordSelectMode) {
     const int glyph = std::max(12, std::min(titleLineHeight, 22) - 4);
-    const int rowRight = hasModalBackground() ? headerRect.x + headerRect.width
-                                              : renderer.getScreenWidth() - rightPadding;
+    const int rowRight =
+        hasModalBackground() ? headerRect.x + headerRect.width : renderer.getScreenWidth() - rightPadding;
     const int gx = rowRight - glyph;
     const int gy = headerRect.y + (headerRect.height - glyph) / 2;
     renderer.drawLine(gx, gy, gx + glyph, gy + glyph, 2, true);
@@ -1553,6 +1555,7 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
     const int touchY = gy + glyph / 2 - kCloseTouch / 2;
     closeButtonRect_ = Rect{touchX, touchY, kCloseTouch, kCloseTouch};
     titleRight = gx - metrics.optionPopupInnerPadding;
+    closeButtonDrawn = true;
   }
 #endif
   if (!isWordSelectMode && totalPages > 1) {
@@ -1563,9 +1566,9 @@ void DictionaryDefinitionActivity::render(RenderLock&&) {
         hasModalBackground()
             ? headerRect.y + (headerRect.height - renderer.getLineHeight(SMALL_FONT_ID)) / 2
             : headerRect.y + headerRect.height - renderer.getLineHeight(SMALL_FONT_ID) - metrics.verticalSpacing / 2;
-    const int pageInfoX = closeButtonRect_.width > 0 ? titleRight - textWidth
-                          : hasModalBackground()      ? headerRect.x + headerRect.width - textWidth
-                                                      : renderer.getScreenWidth() - rightPadding - textWidth;
+    const int pageInfoX = closeButtonDrawn       ? titleRight - textWidth
+                          : hasModalBackground() ? headerRect.x + headerRect.width - textWidth
+                                                 : renderer.getScreenWidth() - rightPadding - textWidth;
     renderer.drawText(SMALL_FONT_ID, pageInfoX, pageInfoY, pageInfo);
     titleRight = pageInfoX - metrics.optionPopupInnerPadding;
   }

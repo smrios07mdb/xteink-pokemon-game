@@ -20,6 +20,7 @@
 
 class DictionaryDefinitionActivity final : public Activity {
 #ifdef SIMULATOR
+  friend struct ClippingSelectionSmokeTest;
   friend struct ScreenCalibrationSmokeTest;
 #endif
  public:
