@@ -92,4 +92,4 @@ update and the Mac backup is older. Reading stats are not in it and stay as they
 6. Eject the card, put it back and open Pokémon.
 
 If the clock was not set, a folder starts with a number like `00000000-0001`. A higher number is always a
-later copy. Ignore a folder called `unfinished`: it is a copy that a power cut stopped.
+later copy. Ignore a folder called `unfinished`: a power cut stopped it halfway.

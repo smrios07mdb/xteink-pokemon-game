@@ -97,6 +97,8 @@ class HalStorage {
     writtenPaths_.clear();
     failDirectoryListing_.clear();
     failMakeDirectory_ = false;
+    unreadableName_.clear();
+    removeDirLimit_ = SIZE_MAX;
     writeLimit_ = SIZE_MAX;
     writtenBytes_ = 0;
     failSync_ = false;
@@ -139,6 +141,10 @@ class HalStorage {
   void setFailMakeDirectory(const bool fail) { failMakeDirectory_ = fail; }
   // Listing this folder stops with a read error after its first entry.
   void setFailDirectoryListing(const char* path) { failDirectoryListing_ = path; }
+  // getName() fails for this entry.
+  void setUnreadableName(const char* path) { unreadableName_ = path; }
+  // removeDir() stops with an error after deleting this many files.
+  void setRemoveDirLimit(const size_t files) { removeDirLimit_ = files; }
   const std::map<std::string, std::vector<uint8_t>>& files() const { return files_; }
   // Every path opened for writing, removed or renamed since clear() or forgetWrittenPaths().
   const std::set<std::string>& writtenPaths() const { return writtenPaths_; }
@@ -159,11 +165,17 @@ class HalStorage {
   bool removeDir(const char* path) {
     if (failRemove_ || !isDirectory(path)) return false;
     const std::string prefix = std::string(path) + "/";
+    size_t removed = 0;
+    bool stopped = false;
     std::erase_if(files_, [&](const auto& file) {
-      const bool inside = file.first.compare(0, prefix.size(), prefix) == 0;
-      if (inside) writtenPaths_.insert(file.first);
-      return inside;
+      if (file.first.compare(0, prefix.size(), prefix) != 0) return false;
+      stopped = stopped || removed == removeDirLimit_;
+      if (stopped) return false;
+      ++removed;
+      writtenPaths_.insert(file.first);
+      return true;
     });
+    if (stopped) return false;
     std::erase_if(directories_, [&](const std::string& directory) {
       return directory == path || directory.compare(0, prefix.size(), prefix) == 0;
     });
@@ -256,6 +268,8 @@ class HalStorage {
   std::set<std::string> writtenPaths_{};
   std::string failDirectoryListing_{};
   bool failMakeDirectory_ = false;
+  std::string unreadableName_{};
+  size_t removeDirLimit_ = SIZE_MAX;
   std::map<std::string, size_t> openCounts_{};
   size_t writeLimit_ = SIZE_MAX;
   size_t writtenBytes_ = 0;
@@ -268,6 +282,7 @@ class HalStorage {
   size_t corruptNextWriteOffset_ = 0;
 
  public:
+  bool nameUnreadable(const std::string& path) const { return unreadableName_ == path; }
   bool listingFails(const std::string& path) const { return failDirectoryListing_ == path; }
   // Called by HalFile::write() below - not part of the test-facing API.
   void maybeCorruptWrite(const std::string& path, std::vector<uint8_t>& bytes, const size_t writeStart,
@@ -287,7 +302,7 @@ inline uint64_t HalFile::fileSize64() const { return open_ && bytes_ != nullptr 
 // 0, like SdFat, when the name does not fit.
 inline size_t HalFile::getName(char* name, const size_t size) const {
   const std::string base = path_.substr(path_.rfind('/') + 1);
-  if (!open_ || base.size() + 1 > size) return 0;
+  if (!open_ || base.size() + 1 > size || owner_->nameUnreadable(path_)) return 0;
   std::memcpy(name, base.c_str(), base.size() + 1);
   return base.size();
 }

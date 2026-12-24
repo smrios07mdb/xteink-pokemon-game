@@ -29,7 +29,8 @@ number is always a later copy, and "the newest five" is right with or without a 
 - The game's files are opened read-only.
 - Each file is written, closed, then read back and compared with its source.
 - A copy is made in `/.crosspoint-backups/unfinished` and gets its dated name only when every file is
-  right. A dated folder is therefore always complete. After a power cut the next copy clears `unfinished`.
+  right. An old copy is moved back to `unfinished` before it is deleted. A dated folder is therefore always
+  complete. After a power cut the next copy clears `unfinished`.
 - Only folders with a number in front, inside `/.crosspoint-backups/`, are ever deleted. A folder you put
   there yourself under another name stays.
 - If a copy fails, no old copy is deleted.

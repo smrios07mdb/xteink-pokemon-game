@@ -145,6 +145,8 @@ void failuresAreReported() {
   checkFailureIsReported([] { Storage.setFailMakeDirectory(true); });
   checkFailureIsReported([] { Storage.setFailDirectoryListing("/.crosspoint"); });
   checkFailureIsReported([] { Storage.setFailDirectoryListing("/.crosspoint-backups"); });
+  // The name of one game file cannot be read: the copy would miss that file.
+  checkFailureIsReported([] { Storage.setUnreadableName("/.crosspoint/pokemon-moves-a.bin"); });
   // Written without an error, but wrong on the card.
   checkFailureIsReported(
       [] { Storage.setCorruptNextWrite("/.crosspoint-backups/unfinished/pokemon-moves-b.bin", 700); });
@@ -171,6 +173,36 @@ void theNewestFiveAreKept() {
   Storage.setFailRemove(true);
   CHECK(copyPokemonSave(&NOW, "2.1.0"));
   CHECK(Storage.exists((ROOT + "20261223-0905-2.1.0").c_str()));
+}
+
+// A dated folder is always complete, also when deleting an old one stops partway.
+void aHalfDeletedCopyLosesItsDate() {
+  setUpCard();
+  for (int day = 1; day <= 5; ++day) {
+    const SaveCopyTime time{2026, 12, static_cast<uint8_t>(day), 8, 0};
+    CHECK(copyPokemonSave(&time, "2.1.0"));
+  }
+  Storage.setRemoveDirLimit(4);
+  CHECK(copyPokemonSave(&NOW, "2.1.0"));
+  CHECK(copyFolders() == (std::set<std::string>{"20261202-0800-2.1.0", "20261203-0800-2.1.0", "20261204-0800-2.1.0",
+                                                "20261205-0800-2.1.0", "20261223-0905-2.1.0", "unfinished"}));
+  CHECK(filesIn("unfinished") == SAVE_FILES.size() - 4);
+  for (const std::string& folder : copyFolders()) {
+    if (folder != "unfinished") CHECK(filesIn(folder) == SAVE_FILES.size());
+  }
+
+  Storage.setRemoveDirLimit(SIZE_MAX);
+  const SaveCopyTime later{2026, 12, 24, 8, 0};
+  CHECK(copyPokemonSave(&later, "2.1.0"));
+  CHECK(copyFolders() == (std::set<std::string>{"20261203-0800-2.1.0", "20261204-0800-2.1.0", "20261205-0800-2.1.0",
+                                                "20261223-0905-2.1.0", "20261224-0800-2.1.0"}));
+
+  // A folder of someone's own with an unreadable name is not a reason to fail.
+  put(ROOT + "own/a.bin", {9});
+  Storage.setUnreadableName((ROOT + "own").c_str());
+  const SaveCopyTime last{2026, 12, 25, 8, 0};
+  CHECK(copyPokemonSave(&last, "2.1.0"));
+  CHECK(Storage.exists((ROOT + "own/a.bin").c_str()));
 }
 
 void onlyTheCopyFolderIsWritten() {
@@ -225,6 +257,7 @@ int main() {
   missingFilesAreFine();
   failuresAreReported();
   theNewestFiveAreKept();
+  aHalfDeletedCopyLosesItsDate();
   onlyTheCopyFolderIsWritten();
   theNumberAlwaysGoesUp();
   aHalfCopyFromAPowerCutIsCleared();

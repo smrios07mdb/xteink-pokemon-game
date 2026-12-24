@@ -23,11 +23,11 @@ namespace pokemon {
 namespace {
 
 constexpr const char* SAVE_DIRECTORY = "/.crosspoint";
-// Holds a copy while it is being made. A power cut can leave it behind; the
-// next copy clears it.
+// Holds a copy while it is being made, and an old one while it is deleted. A
+// power cut can leave it behind; the next copy clears it.
 constexpr const char* UNFINISHED_PATH = "/.crosspoint-backups/unfinished";
 constexpr size_t CHUNK_BYTES = 512;
-constexpr size_t NAME_BYTES = 128;
+constexpr size_t NAME_BYTES = 256;
 constexpr size_t VERSION_MAX_CHARS = 48;
 constexpr size_t STAMP_CHARS = 13;  // yyyymmdd-hhmm
 constexpr uint64_t STAMP_MAX = 999999999999ULL;
@@ -52,7 +52,8 @@ uint64_t stampOf(const char* name) {
 }
 
 // Calls visit(name, isDirectory) for every entry until it returns false. False
-// when the folder could not be read to its end, or visit stopped it.
+// when the folder could not be read to its end, or visit stopped it. The name is
+// empty when it could not be read.
 template <typename Visit>
 bool forEachEntry(const char* path, Visit&& visit) {
   FsFile directory = Storage.open(path);
@@ -62,9 +63,9 @@ bool forEachEntry(const char* path, Visit&& visit) {
     FsFile entry = directory.openNextFile();
     if (!entry) return !entry.allocationFailed() && !directory.iterationFailed();
     const bool isDirectory = entry.isDirectory();
-    const size_t length = entry.getName(name, sizeof(name));
+    if (entry.getName(name, sizeof(name)) == 0) name[0] = '\0';
     entry.close();
-    if (length != 0 && !visit(static_cast<const char*>(name), isDirectory)) return false;
+    if (!visit(static_cast<const char*>(name), isDirectory)) return false;
   }
 }
 
@@ -108,6 +109,11 @@ bool copyFiles(int& copied) {
     return false;
   }
   return forEachEntry(SAVE_DIRECTORY, [&](const char* name, const bool isDirectory) {
+    if (name[0] == '\0') {
+      // It may be one of the game's files.
+      LOG_ERR("PokemonSaveCopy", "Could not read a name in %s", SAVE_DIRECTORY);
+      return false;
+    }
     if (isDirectory || !isSaveFileName(name)) return true;
     const std::string from = pathIn(SAVE_DIRECTORY, name);
     const std::string to = pathIn(UNFINISHED_PATH, name);
@@ -173,7 +179,9 @@ void deleteOldCopies() {
       return;
     }
     if (count <= SAVE_COPIES_KEPT) return;
-    if (!Storage.removeDir(pathIn(SAVE_COPY_ROOT, oldestName.c_str()).c_str())) {
+    // Loses its dated name first: a delete that stops partway then leaves no
+    // dated folder with files missing, and the next copy clears the rest.
+    if (!Storage.rename(pathIn(SAVE_COPY_ROOT, oldestName.c_str()).c_str(), UNFINISHED_PATH) || !clearUnfinished()) {
       LOG_ERR("PokemonSaveCopy", "Could not delete the old copy %s", oldestName.c_str());
       return;
     }
