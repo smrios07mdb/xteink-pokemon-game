@@ -15,6 +15,9 @@ Work happens on `extras`; `main` mirrors upstream.
 - **Pull requests go to `extras` only**, from a branch off `extras`, one concern each. Never commit to
   `extras` or `main`.
 - **Never flash the device.** Sergio flashes, with [docs/extras/FLASH-LIST.md](docs/extras/FLASH-LIST.md).
+- **A pull request that changes a screen** runs `scripts/extras/screens.py --update`, commits the new
+  pictures in `test/extras_screens/golden/`, and shows before and after in its description. A picture
+  that changed without being meant to is a bug. A new extras screen gets a picture there too.
 - **Shared notes:** a feature pull request does not edit `docs/extras/PROGRESS.md`. Its row goes in the
   pull request description under "Notes for the tidy pass", and a tidy pass folds rows in.
 - The repo is public: put nothing private in files, commits or pull requests.
@@ -40,10 +43,14 @@ These need the Mac (or GitHub CI): cloud workspaces cannot reach the PlatformIO 
 PLATFORMIO_BUILD_FLAGS=-Wno-c++11-narrowing pio run -e pokemon-x4-pro-simulator   # flag: Mac only
 python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator            # reader
 python3 scripts/run_simulator_smoke_test.py --no-build --env pokemon-x4-pro-simulator --pokemon  # game
+python3 scripts/extras/screens.py --check    # every extras screen against its picture (builds first)
+python3 scripts/extras/screens.py --update   # rewrite the pictures after a meant change
 pio run -e pokemon-x4-pro     # firmware: .pio/build/pokemon-x4-pro/firmware-x4-pro.bin
 ```
 
-- `--pokemon` needs art in `fs_/pokemon`: unzip the pack pinned in `.github/workflows/extras-checks.yml`
+- `screens.py` makes its own throwaway saves with a fixed clock. Never point it at a real save. A mismatch
+  leaves `build/extras-screens/<screen>.diff.png`: before, after, changes in red. `--no-build` skips the build.
+- `screens.py` and `--pokemon` need art in `fs_/pokemon`: unzip the pack pinned in `.github/workflows/extras-checks.yml`
   into `fs_/`, once.
 - A firmware build deletes the simulator build: rebuild it before a smoke test.
 - Setup and fixes: [docs/extras/BUILD-NOTES.md](docs/extras/BUILD-NOTES.md).
