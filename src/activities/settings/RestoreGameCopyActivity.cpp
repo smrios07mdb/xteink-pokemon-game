@@ -122,6 +122,8 @@ void RestoreGameCopyActivity::restore(const std::string& folder) {
       errorMessage = tr(STR_POKEMON_RESTORE_NOT_SAVED);
     } else if (report.result == Result::CardUnreadable) {
       errorMessage = tr(STR_POKEMON_RESTORE_CARD_UNREADABLE);
+    } else if (report.result == Result::NoNoteLeft) {
+      errorMessage = tr(STR_POKEMON_RESTORE_NO_NOTE_LEFT);
     } else if (report.result == Result::FileFailed) {
       char text[96];
       std::snprintf(text, sizeof(text), tr(STR_POKEMON_RESTORE_FILE_FAILED), report.failedFile.c_str());

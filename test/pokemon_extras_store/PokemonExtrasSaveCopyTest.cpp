@@ -593,23 +593,47 @@ void laterSmallChangesKeepTheRealPlay() {
   noNotesAreLeft();
 }
 
-// More failed tries with changes than there are notes: the noted copies all stay,
-// and a copy before an update is still made and kept.
+// Failed tries with changes until no note is free. A restore that would leave the
+// current files without a protected copy then writes none of them. The noted
+// copies all stay, and a copy before an update is still made and kept.
 void manyFailedTriesKeepEveryNotedCopy() {
   const std::string source = "20261223-0905-2.1.0";
   setUpCard();
   CHECK(copyPokemonSave(&NOW, "2.1.0"));
   SaveRestoreReport report;
-  for (int day = 1; day <= 11; ++day) {
+  for (int day = 1; day <= 9; ++day) {
     put(LIVE + "pokemon-a.bin", {static_cast<uint8_t>(day)});
     report = failAt("pokemon-b.bin", source, day);
     CHECK(report.gameBefore.folder == copyOfDay(1));
   }
   CHECK(laterFolders(report) == days({2, 3, 4, 5, 6, 7, 8, 9}));
+  // The leftovers of the last try need no note.
+  CHECK(laterFolders(failAt("pokemon-b.bin", source, 10)) == days({2, 3, 4, 5, 6, 7, 8, 9}));
+
+  put(LIVE + "pokemon-a.bin", {11});  // played since
+  const auto played = liveGame();
+  const auto before = Storage.files();
+  for (int day = 11; day <= 12; ++day) {
+    const SaveCopyTime time{2027, 2, static_cast<uint8_t>(day), 9, 5};
+    CHECK(restorePokemonSave(source, &time, "2.1.0").result == SaveRestoreResult::NoNoteLeft);
+    CHECK(liveGame() == played);
+  }
+  // Only the new copy was added, and it may have taken an unnoted copy's place.
+  for (const auto& file : before) {
+    if (file.first.rfind(LIVE, 0) == 0 || file.first.rfind(ROOT + "restoring", 0) == 0) {
+      CHECK(Storage.files().count(file.first) == 1 && Storage.files().at(file.first) == file.second);
+    }
+  }
+  CHECK(gameIn(copyOfDay(11)) == played);
+
   updateOften();
   for (int day = 1; day <= 9; ++day) CHECK(copyFolders().count(copyOfDay(day)) == 1);
   CHECK(copyFolders().count("20270307-0800-2.1.0") == 1);
   CHECK(copyFolders().size() == 10);
+  // The computer route takes the notes away, and the reader restores again.
+  for (const auto& file : before) {
+    if (file.first.rfind(ROOT + "restoring", 0) == 0) Storage.remove(file.first.c_str());
+  }
   const SaveCopyTime last{2027, 4, 1, 8, 0};
   CHECK(restorePokemonSave(copyOfDay(9), &last, "2.1.0").result == SaveRestoreResult::Restored);
   noNotesAreLeft();

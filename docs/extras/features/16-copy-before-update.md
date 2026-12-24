@@ -7,7 +7,8 @@ The reader saves a copy of the game on its own card just before it installs new 
   Hall of Fame and extras, both the A and B file of each. Reading stats and sync files are not copied.
 - **Where**: `/.crosspoint-backups/<yyyymmdd-hhmm>-<version>/`. The version is the one running before
   the update.
-- **How many**: the newest five. Older ones are deleted after a new copy is complete.
+- **How many**: normally the newest five. Older ones are deleted after a new copy is complete. Copies noted
+  by a failed restore are kept as well (see the notes under "Restoring on the reader").
 - **If it fails**: "Could not save a copy of your game. Update anyway?" No is the default. Back, or a tap
   outside the question, is also No.
 - **No game on the card**: nothing is copied and the update goes on.
@@ -41,8 +42,9 @@ number is always a later copy, and "the newest five" is right with or without a 
 version. One made without a clock shows its number instead of a date.
 
 1. Picking one asks: "Replace your game with this copy? Your current game is saved first." No is the default.
-2. The current game is copied as above, also when the switch is off. The newest five are kept, and the copy
-   being restored is never the one deleted. If this fails, nothing else happens.
+2. The current game is copied as above, also when the switch is off. Normally the newest five are kept, plus
+   any a failed restore noted (below), and the copy being restored is never the one deleted. If this fails,
+   nothing else happens.
 3. Each `pokemon-*.bin` file of the copy is written over the game's own, read back and compared.
 4. The game's `pokemon-*.bin` files that are not in the copy are removed. The game loads the newer of each A
    and B file, so one left behind could win over the copy. They are in the copy made in step 2.
@@ -61,7 +63,9 @@ track of that until a restore succeeds:
 - `restoring-later.txt`, then `restoring-later-2.txt` to `-8`: if the files changed since then, the copy of
   what they were at the next try. After a power cut there is no fingerprint, so that copy is noted too.
   Playing changes the files, but so can just opening Pokémon, so no note replaces another and the screen
-  names them all. After eight, further copies are not noted.
+  names them all. With all eight in use, a restore that would need a ninth stops before it writes any of the
+  game's files, and the screen says to restore on a computer. Files still as the last failed try left them
+  need no note, so that restore goes on.
 
 The copies in the notes are never deleted, also not by a copy before an update, so the card can hold more
 than five. If a note cannot be read, no copy is deleted and a restore stops before it writes anything. With

@@ -281,20 +281,19 @@ bool removeLaterNotes() {
   return removed;
 }
 
+enum class Noted : uint8_t { Done, WriteFailed, NoNoteLeft };
+
 // Adds `saved` to the later copies, leaving those already noted as they are.
-bool noteLater(const std::string& saved, LaterNotes& later) {
+Noted noteLater(const std::string& saved, LaterNotes& later) {
   CopyNote* unused = nullptr;
   for (CopyNote& note : later) {
-    if (note.folder == saved) return true;
+    if (note.folder == saved) return Noted::Done;
     if (unused == nullptr && note.state == NoteState::None) unused = &note;
   }
-  if (unused == nullptr) {
-    LOG_ERR("PokemonSaveCopy", "No note left for %s", saved.c_str());
-    return true;
-  }
-  if (!writeNote(laterNote(static_cast<int>(unused - later.data())).c_str(), saved)) return false;
+  if (unused == nullptr) return Noted::NoNoteLeft;
+  if (!writeNote(laterNote(static_cast<int>(unused - later.data())).c_str(), saved)) return Noted::WriteFailed;
   *unused = {NoteState::Found, saved};
-  return true;
+  return Noted::Done;
 }
 
 bool clearUnfinished() { return !Storage.exists(UNFINISHED_PATH) || Storage.removeDir(UNFINISHED_PATH); }
@@ -446,9 +445,10 @@ std::string copyOfCurrentGame() {
 
 // Writes down, before the first file is written, which copies hold the player's
 // files. `saved` is the copy of the current ones, empty when they have no main
-// save. On return `before` and `later` are the copies to name if this try fails.
-bool noteCopiesToKeep(const std::string& saved, const std::vector<std::string>& current, CopyNote& before,
-                      LaterNotes& later) {
+// save. On Done, `before` and `later` are the copies to name if this try fails.
+// On anything else, no game file may be written.
+Noted noteCopiesToKeep(const std::string& saved, const std::vector<std::string>& current, CopyNote& before,
+                       LaterNotes& later) {
   std::string mix;
   uint64_t print = 0;
   const bool sameMix = readNoteText(MIX_NOTE, mix) == NoteState::Found && fingerprint(SAVE_DIRECTORY, current, print) &&
@@ -456,7 +456,7 @@ bool noteCopiesToKeep(const std::string& saved, const std::vector<std::string>& 
 
   if (before.state == NoteState::None) {
     // The later notes go first: they mean nothing without this one.
-    if (!removeLaterNotes() || !writeNote(BEFORE_NOTE, saved.empty() ? NO_GAME : saved)) return false;
+    if (!removeLaterNotes() || !writeNote(BEFORE_NOTE, saved.empty() ? NO_GAME : saved)) return Noted::WriteFailed;
     before = {NoteState::Found, saved};
     later = {};
   } else if (!sameMix && !saved.empty() && saved != before.folder) {
@@ -464,9 +464,10 @@ bool noteCopiesToKeep(const std::string& saved, const std::vector<std::string>& 
     // to tell. Playing changes them, but so can just opening the game, so the
     // copy is noted next to any other. With NO_GAME it may be only what a failed
     // try left, so it never becomes the game from before.
-    if (!noteLater(saved, later)) return false;
+    const Noted noted = noteLater(saved, later);
+    if (noted != Noted::Done) return noted;  // MIX_NOTE stays: nothing is written
   }
-  return removeNote(MIX_NOTE);
+  return removeNote(MIX_NOTE) ? Noted::Done : Noted::WriteFailed;
 }
 
 void noteMix() {
@@ -549,9 +550,10 @@ SaveRestoreReport restorePokemonSave(const std::string& folder, const SaveCopyTi
     return report;
   }
   if (!hasMainSave(current)) saved.clear();  // copied, but not a game to go back to
-  if (!noteCopiesToKeep(saved, current, before, later)) {
+  const Noted noted = noteCopiesToKeep(saved, current, before, later);
+  if (noted != Noted::Done) {
     LOG_ERR("PokemonSaveCopy", "Could not note which copies to keep");
-    report.result = SaveRestoreResult::CurrentGameNotSaved;
+    report.result = noted == Noted::NoNoteLeft ? SaveRestoreResult::NoNoteLeft : SaveRestoreResult::CurrentGameNotSaved;
     return report;
   }
 
