@@ -27,6 +27,7 @@
 #if defined(CROSSINK_POKEMON_EXTRAS)
 #include <PokemonExtrasLayout.h>
 
+#include "pokemon/PokemonExtrasHealth.h"
 #include "pokemon/PokemonExtrasHooks.h"
 #include "pokemon/PokemonExtrasStore.h"
 #endif
@@ -909,6 +910,13 @@ void PokemonActivity::onEnter() {
   app_.on(ACTION_ROW, &PokemonActivity::onRow, this);
   loadInitialScreen();
 }
+
+#if defined(CROSSINK_POKEMON_EXTRAS)
+void PokemonActivity::onExit() {
+  Activity::onExit();
+  pokemon::noteExtrasHealth("Pokemon screen closed");
+}
+#endif
 
 void PokemonActivity::loadInitialScreen() {
   const pokemon::ServiceStatus status = service_.loadSnapshot(snapshot_);

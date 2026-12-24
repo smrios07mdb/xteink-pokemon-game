@@ -46,6 +46,12 @@ Switches are in **Pokémon > Settings > Extras**. All start on, except Party sle
 - **Safari Zone:** a finished book can give a ticket; use it from the Pokémon menu.
 - **Awards:** tap **Awards** on the Trainer Card. Milestones you already passed pay out too.
 
+## 4. After a day of use
+
+- Open `/.crosspoint/extras-health.txt` on the card. Each line has the lowest numbers of one restart.
+- Write the lowest of each number in the "Extras stack room" row of [PROGRESS.md](PROGRESS.md).
+  Then delete the file: it stops growing at 4 KB.
+
 ## Going back to the earlier firmware
 
 - Use **SD Card Firmware Update** again and pick the file you flashed before this one. Its name

@@ -188,6 +188,13 @@ struct ExtrasState {
   bool operator==(const ExtrasState&) const = default;
 };
 
+// Too large for a local variable or a by-value copy: use the heap or save only
+// the fields that change. No host test or simulator run can see a stack
+// overflow, so raising this limit means checking stack use on the device again
+// (/.crosspoint/extras-health.txt, src/pokemon/PokemonExtrasHealth.h).
+constexpr size_t EXTRAS_STATE_MAX_BYTES = 1700;
+static_assert(sizeof(ExtrasState) < EXTRAS_STATE_MAX_BYTES);
+
 // Every invariant the codec relies on. encode refuses an invalid state and
 // decode rejects one, so a bad state is never written and a bad file reads as
 // "empty extras" (SAVE-SAFETY R5).
@@ -198,6 +205,8 @@ bool isFeatureEnabled(const ExtrasState& state, Feature feature);
 void setFeatureEnabled(ExtrasState& state, Feature feature, bool enabled);
 
 // --- Reset -----------------------------------------------------------------
+// Back to the empty state with the default toggles, built in place.
+void clearExtrasState(ExtrasState& state);
 // Game reset (PokemonService::reset()): clears all progress. The toggles and
 // the RNG stream are kept: they are settings / entropy, not game progress.
 void resetExtrasProgress(ExtrasState& state);

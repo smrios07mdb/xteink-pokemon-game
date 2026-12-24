@@ -146,6 +146,10 @@ class ActivityManager {
   ~ActivityManager() { assert(false); /* should never be called */ };
 
   void begin(uint32_t renderTaskStackBytes = 16384);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Only for measuring its stack (src/pokemon/PokemonExtrasHealth.h). Null before begin().
+  TaskHandle_t screenTask() const { return renderTaskHandle; }
+#endif
   void loop();
 
   // Will replace currentActivity and drop all activities on stack

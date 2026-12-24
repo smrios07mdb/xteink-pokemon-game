@@ -2,6 +2,9 @@
 
 #include "PokemonExtrasCodec.h"
 
+#include <memory>
+#include <new>
+
 #include "PokemonCrc32.h"
 
 namespace pokemon::extras {
@@ -55,6 +58,20 @@ class Writer {
 
  private:
   uint8_t* bytes_;
+  size_t offset_ = 0;
+};
+
+// Writes nothing: only measures the layout.
+class Counter {
+ public:
+  void u8(const uint8_t&) { ++offset_; }
+  void lowByte(const uint16_t&) { ++offset_; }
+  void highByte(const uint16_t&) { ++offset_; }
+  void u16(const uint16_t&) { offset_ += 2; }
+  void u32(const uint32_t&) { offset_ += 4; }
+  size_t offset() const { return offset_; }
+
+ private:
   size_t offset_ = 0;
 };
 
@@ -184,20 +201,22 @@ void visitFields(IO& io, State& s, const uint8_t version) {
 
 bool encodeExtrasFile(const ExtrasState& state, const uint32_t sequence, ExtrasFileBytes& output) {
   if (sequence == 0 || !validateExtrasState(state)) return false;
-  ExtrasFileBytes candidate{};
-  for (size_t index = 0; index < 4; ++index) candidate[index] = MAGIC[index];
-  candidate[4] = EXTRAS_STORE_VERSION;
   constexpr size_t payloadBytes = extrasPayloadBytes(EXTRAS_STORE_VERSION);
-  write16(candidate.data(), 5, static_cast<uint16_t>(payloadBytes));
-  write32(candidate.data(), 7, sequence);
+  Counter counter;
+  visitFields(counter, state, EXTRAS_STORE_VERSION);
+  if (counter.offset() != payloadBytes) return false;  // layout constant out of date
 
-  Writer writer(candidate.data() + EXTRAS_HEADER_BYTES);
+  // Nothing below can fail, so the bytes go straight into `output`: a copy of
+  // the file is too large for the task stacks. Every byte is written.
+  for (size_t index = 0; index < 4; ++index) output[index] = MAGIC[index];
+  output[4] = EXTRAS_STORE_VERSION;
+  write16(output.data(), 5, static_cast<uint16_t>(payloadBytes));
+  write32(output.data(), 7, sequence);
+  Writer writer(output.data() + EXTRAS_HEADER_BYTES);
   visitFields(writer, state, EXTRAS_STORE_VERSION);
-  if (writer.offset() != payloadBytes) return false;  // layout constant out of date
 
   const size_t crcOffset = EXTRAS_HEADER_BYTES + payloadBytes;
-  write32(candidate.data(), crcOffset, fileCrc(candidate.data(), crcOffset));
-  output = candidate;
+  write32(output.data(), crcOffset, fileCrc(output.data(), crcOffset));
   return true;
 }
 
@@ -221,13 +240,15 @@ DecodeStatus decodeExtrasFile(const uint8_t* data, const size_t size, ExtrasStat
   }
   if (payloadBytes != extrasPayloadBytes(version)) return DecodeStatus::Invalid;
 
-  ExtrasState candidate{};
+  // Validated before `output` changes. Heap, not stack: too large for the task stacks.
+  const std::unique_ptr<ExtrasState> candidate(new (std::nothrow) ExtrasState());
+  if (!candidate) return DecodeStatus::OutOfMemory;
   Reader reader(data + EXTRAS_HEADER_BYTES);
-  visitFields(reader, candidate, version);
+  visitFields(reader, *candidate, version);
   if (reader.offset() != payloadBytes) return DecodeStatus::Invalid;
-  if (!validateExtrasState(candidate)) return DecodeStatus::Invalid;
+  if (!validateExtrasState(*candidate)) return DecodeStatus::Invalid;
 
-  output = candidate;
+  output = *candidate;
   sequence = fileSequence;
   return DecodeStatus::Ok;
 }

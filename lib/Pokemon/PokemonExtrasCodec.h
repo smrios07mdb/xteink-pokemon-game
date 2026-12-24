@@ -109,6 +109,7 @@ enum class DecodeStatus : uint8_t {
   Ok = 0,
   Invalid = 1,       // wrong magic/size/CRC, or the state fails validateExtrasState: treat as empty extras
   NewerVersion = 2,  // written by a newer extras build: keep the file, do not overwrite it
+  OutOfMemory = 3,   // says nothing about the file: the store must not treat it as empty
 };
 
 // Fails if `sequence` is 0 (reserved for "no valid slot yet") or `state`

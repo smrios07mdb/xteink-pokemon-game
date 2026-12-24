@@ -118,15 +118,18 @@ bool rollEggFind(ExtrasState& state, const PokemonState& mainState, const uint32
       ++state.eggMisses;
       continue;
     }
-    ExtrasState candidate = state;  // all or nothing
+    // All or nothing. Choosing can fail and changes only the RNG; nothing after it can fail.
+    const uint32_t rngBefore = state.rngState;
     uint16_t speciesId = 0;
-    if (!chooseEggSpecies(mainState, randomSource(candidate), speciesId)) return false;
-    candidate.eggSpeciesId = speciesId;
-    candidate.eggPagesRemaining = eggTotalPages(speciesId);
-    candidate.eggFlags = randomBelow(candidate, EGG_SHINY_DENOMINATOR) == 0 ? EGG_FLAG_SHINY : 0;
-    candidate.eggMisses = 0;
-    candidate.pendingHatchRecordId = 0;
-    state = candidate;
+    if (!chooseEggSpecies(mainState, randomSource(state), speciesId)) {
+      state.rngState = rngBefore;
+      return false;
+    }
+    state.eggSpeciesId = speciesId;
+    state.eggPagesRemaining = eggTotalPages(speciesId);
+    state.eggFlags = randomBelow(state, EGG_SHINY_DENOMINATOR) == 0 ? EGG_FLAG_SHINY : 0;
+    state.eggMisses = 0;
+    state.pendingHatchRecordId = 0;
     return true;
   }
   return false;

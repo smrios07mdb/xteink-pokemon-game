@@ -266,3 +266,25 @@ target_include_directories(PokemonExtrasAwardsTest PRIVATE
 target_compile_definitions(PokemonExtrasAwardsTest PRIVATE CROSSINK_ENABLE_POKEMON=1 CROSSINK_POKEMON_EXTRAS=1)
 target_link_libraries(PokemonExtrasAwardsTest PRIVATE crosspoint_test_common)
 add_test(NAME PokemonExtrasAwardsTest COMMAND PokemonExtrasAwardsTest)
+
+# Rules and codec that work in place instead of on a full copy of the state.
+add_executable(PokemonExtrasInPlaceTest
+  PokemonExtrasInPlaceTest.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtras.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasCodec.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasKindle.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonExtrasQuests.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonCrc32.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonTypes.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonSpecies.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonItemData.cpp
+  ${REPO_ROOT}/lib/Pokemon/PokemonGame.cpp
+)
+add_dependencies(PokemonExtrasInPlaceTest PokemonGameTest)
+target_include_directories(PokemonExtrasInPlaceTest PRIVATE
+  "${REPO_ROOT}/lib/Pokemon"
+  "${POKEMON_EXTRAS_RULES_GENERATED_DIR}"
+)
+target_compile_definitions(PokemonExtrasInPlaceTest PRIVATE CROSSINK_POKEMON_EXTRAS=1)
+target_link_libraries(PokemonExtrasInPlaceTest PRIVATE crosspoint_test_common)
+add_test(NAME PokemonExtrasInPlaceTest COMMAND PokemonExtrasInPlaceTest)

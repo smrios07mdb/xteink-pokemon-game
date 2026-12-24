@@ -12,6 +12,8 @@ can return to upstream firmware at any time with both intact.
 | Sync state | `sync_state.bin`, `sync_pending.*`, `sync_parked.bin`, `sync_ids.bin`, `koreader.json` |
 
 Extras writes exactly one new pair: `pokemon-extras-a.bin` / `pokemon-extras-b.bin`.
+It also adds lines to `extras-health.txt`, a text log of free stack and heap (at most 4 KB). That is not
+a save file: nothing reads it back, and it can be deleted at any time.
 
 ## Rules
 

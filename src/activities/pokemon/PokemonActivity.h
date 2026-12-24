@@ -24,6 +24,9 @@ class PokemonActivity final : public Activity {
   PokemonActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  void onExit() override;
+#endif
   void loop() override;
   void render(RenderLock&&) override;
 
