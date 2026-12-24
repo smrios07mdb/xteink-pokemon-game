@@ -84,6 +84,8 @@ def row(index: int) -> str:
 PC_BOX, GYM_BATTLE, TRAINER_CARD, SETTINGS = grid(2), grid(5), grid(6), grid(7)
 QUESTS, TRADE, SAFARI, RIVAL = grid(8), grid(9), grid(10), grid(11)
 NEXT_PAGE = "SWIPE:240,650,240,150,300"
+# Home > Settings > System > Restore game copy.
+OPEN_RESTORE = ("TAP:200,665", "TAP:400,107", NEXT_PAGE, "TAP:238,527")
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,8 @@ class Tour:
 
     save: str
     steps: tuple[str, ...]
+    copies: tuple[str, ...] = ()  # folders in /.crosspoint-backups, each with a copy of the save
+    locked: str = ""  # a file of the save that cannot be written, as on a failing card
 
     def shots(self) -> list[str]:
         return [step.split(" ", 1)[1] for step in self.steps if step.startswith(("SHOT ", "SLEEP "))]
@@ -114,6 +118,11 @@ TOURS = {
     "tower": Tour("champion", (HOME_BAND, GYM_BATTLE, "SHOT gym-list-post-game", NEXT_PAGE, row(3),
                                "SHOT battle-tower")),
     "sleep": Tour("sleep", ("SLEEP party-sleep",)),
+    "restore": Tour("fresh", (*OPEN_RESTORE, "SHOT restore-list", row(1), "SHOT restore-question", "TAP:240,490",
+                              "SHOT restore-failed"),
+                    copies=("20261223-0905-2.1.0.2", "20261220-1830-2.1.0.1", "00000000-0001-2.1.0-dev+extras"),
+                    locked="pokemon-b.bin"),
+    "restore-none": Tour("fresh", (*OPEN_RESTORE, "SHOT restore-no-copies")),
 }
 
 
@@ -285,6 +294,10 @@ def run_tour(name: str, seeder: Path, scale: int = 1) -> dict[str, Picture]:
         shots.mkdir()
         prepare_pokemon_assets(work)
         subprocess.run([seeder, tour.save, save, str(FIXED_TIME)], check=True)
+        for copy in tour.copies:
+            shutil.copytree(save, work / "fs_" / ".crosspoint-backups" / copy)
+        if tour.locked:
+            (save / tour.locked).chmod(0o444)
         inputs, pictures, last = schedule(tour, shots, scale)
         env = {key: value for key, value in os.environ.items() if not key.startswith(("CROSSPOINT_", "CROSSINK_"))}
         env |= {

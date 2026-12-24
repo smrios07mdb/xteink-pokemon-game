@@ -56,6 +56,9 @@ enum class SettingAction {
   ClearCache,
   CheckForUpdates,
   SdFirmwareUpdate,
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  RestoreGameCopy,
+#endif
   Language,
   DownloadLanguages,
   ManageHyphenation,

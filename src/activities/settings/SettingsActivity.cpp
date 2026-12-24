@@ -42,6 +42,7 @@
 #include "QuickActions.h"
 #include "QuickActionsActivity.h"
 #include "ReleaseNotesActivity.h"
+#include "RestoreGameCopyActivity.h"
 #include "ScreenCalibrationActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
@@ -1657,6 +1658,11 @@ void SettingsActivity::toggleCurrentSetting() {
       case SettingAction::SdFirmwareUpdate:
         startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
         break;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+      case SettingAction::RestoreGameCopy:
+        startActivityForResult(std::make_unique<RestoreGameCopyActivity>(renderer, mappedInput), resultHandler);
+        break;
+#endif
       case SettingAction::DownloadFonts:
         silentRestartToManageFonts();
         break;

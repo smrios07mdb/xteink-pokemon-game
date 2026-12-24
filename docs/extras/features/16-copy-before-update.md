@@ -35,5 +35,24 @@ number is always a later copy, and "the newest five" is right with or without a 
   there yourself under another name stays.
 - If a copy fails, no old copy is deleted.
 
-Restoring is done on the Mac: [FLASH-LIST](../FLASH-LIST.md), "Going back to a copy of the game".
-A restore screen on the reader is not built.
+## Restoring on the reader
+
+**Settings > System > Restore game copy** lists the copies, newest first, with the date and the firmware
+version. One made without a clock shows its number instead of a date.
+
+1. Picking one asks: "Replace your game with this copy? Your current game is saved first." No is the default.
+2. The current game is copied as above, also when the switch is off. The newest five are kept, and the copy
+   being restored is never the one deleted. If this fails, nothing else happens.
+3. Each `pokemon-*.bin` file of the copy is written over the game's own, read back and compared.
+4. The game's `pokemon-*.bin` files that are not in the copy are removed. The game loads the newer of each A
+   and B file, so one left behind could win over the copy. They are in the copy made in step 2.
+5. The reader restarts, because the running game still holds the old save in memory.
+
+If a file fails, the screen names it and says that the game from before is the newest copy in the list. Every
+way out of that screen restarts. The same is true after a power cut halfway: the newest copy is the game from
+before.
+
+A copy that cannot be read, or has no main save, is refused before anything is written. Reading stats and
+sync files are never opened.
+
+It can also be done on the Mac: [FLASH-LIST](../FLASH-LIST.md), "Going back to a copy of the game".

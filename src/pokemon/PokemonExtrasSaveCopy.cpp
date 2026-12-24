@@ -11,6 +11,8 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
+#include <vector>
 
 #if !defined(POKEMON_SERVICE_HOST_TEST)
 #include <AppVersion.h>
@@ -101,29 +103,42 @@ bool sameContents(const std::string& from, const std::string& to, uint8_t* chunk
   return true;
 }
 
-// Fills UNFINISHED_PATH. `copied` is the number of files that are in it and right.
-bool copyFiles(int& copied) {
-  const std::unique_ptr<uint8_t[]> chunks(new (std::nothrow) uint8_t[CHUNK_BYTES * 2]);
-  if (!chunks) {
-    LOG_ERR("PokemonSaveCopy", "Out of memory");
-    return false;
-  }
-  return forEachEntry(SAVE_DIRECTORY, [&](const char* name, const bool isDirectory) {
+// The names of the game's files in `directory`. False when one may be missing.
+bool listSaveFiles(const char* directory, std::vector<std::string>& names) {
+  return forEachEntry(directory, [&](const char* name, const bool isDirectory) {
     if (name[0] == '\0') {
       // It may be one of the game's files.
-      LOG_ERR("PokemonSaveCopy", "Could not read a name in %s", SAVE_DIRECTORY);
+      LOG_ERR("PokemonSaveCopy", "Could not read a name in %s", directory);
       return false;
     }
-    if (isDirectory || !isSaveFileName(name)) return true;
-    const std::string from = pathIn(SAVE_DIRECTORY, name);
-    const std::string to = pathIn(UNFINISHED_PATH, name);
-    if (!writeCopy(from, to, chunks.get()) || !sameContents(from, to, chunks.get(), chunks.get() + CHUNK_BYTES)) {
-      LOG_ERR("PokemonSaveCopy", "Could not copy %s", name);
-      return false;
-    }
-    ++copied;
+    if (!isDirectory && isSaveFileName(name)) names.emplace_back(name);
     return true;
   });
+}
+
+// Copies the files over those in `toDirectory` and compares each with its source.
+// Stops at the first that is not right and puts its name in `failed`.
+bool copyFiles(const char* fromDirectory, const char* toDirectory, const std::vector<std::string>& names,
+               std::string& failed) {
+  const std::unique_ptr<uint8_t[]> chunks(new (std::nothrow) uint8_t[CHUNK_BYTES * 2]);
+  if (!chunks) LOG_ERR("PokemonSaveCopy", "Out of memory");
+  for (const std::string& name : names) {
+    const std::string from = pathIn(fromDirectory, name.c_str());
+    const std::string to = pathIn(toDirectory, name.c_str());
+    if (!chunks || !writeCopy(from, to, chunks.get()) ||
+        !sameContents(from, to, chunks.get(), chunks.get() + CHUNK_BYTES)) {
+      LOG_ERR("PokemonSaveCopy", "Could not copy %s to %s", name.c_str(), toDirectory);
+      failed = name;
+      return false;
+    }
+  }
+  return true;
+}
+
+// Without a main save the game would start over.
+bool hasMainSave(const std::vector<std::string>& names) {
+  return std::any_of(names.begin(), names.end(),
+                     [](const std::string& name) { return name == "pokemon-a.bin" || name == "pokemon-b.bin"; });
 }
 
 bool clearUnfinished() { return !Storage.exists(UNFINISHED_PATH) || Storage.removeDir(UNFINISHED_PATH); }
@@ -160,7 +175,8 @@ bool nextFolderName(const SaveCopyTime* now, const char* version, std::string& o
   return true;
 }
 
-void deleteOldCopies() {
+// Never deletes the folder `keep`, which may be null.
+void deleteOldCopies(const char* keep) {
   while (true) {
     int count = 0;
     uint64_t oldest = 0;
@@ -169,6 +185,7 @@ void deleteOldCopies() {
           const uint64_t stamp = isDirectory ? stampOf(name) : 0;
           if (stamp == 0) return true;
           ++count;
+          if (keep != nullptr && std::strcmp(name, keep) == 0) return true;
           if (oldestName.empty() || stamp < oldest) {
             oldest = stamp;
             oldestName = name;
@@ -188,19 +205,21 @@ void deleteOldCopies() {
   }
 }
 
-}  // namespace
-
-bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
+// copyPokemonSave() that never deletes the folder `keep`. `made` is the new
+// folder's name, or empty when there is no game to copy.
+bool makeCopy(const SaveCopyTime* now, const char* version, const char* keep, std::string& made) {
+  made.clear();
   if (!Storage.exists(SAVE_DIRECTORY)) return true;
   if (!Storage.ensureDirectoryExists(SAVE_COPY_ROOT) || !clearUnfinished() ||
       !Storage.ensureDirectoryExists(UNFINISHED_PATH)) {
     LOG_ERR("PokemonSaveCopy", "Could not make %s", UNFINISHED_PATH);
     return false;
   }
-  int copied = 0;
+  std::vector<std::string> files;
+  std::string failed;
   std::string name;
-  const bool filled = copyFiles(copied);
-  if (filled && copied == 0) {
+  const bool filled = listSaveFiles(SAVE_DIRECTORY, files) && copyFiles(SAVE_DIRECTORY, UNFINISHED_PATH, files, failed);
+  if (filled && files.empty()) {
     clearUnfinished();
     return true;
   }
@@ -210,19 +229,105 @@ bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
     clearUnfinished();
     return false;
   }
-  LOG_INF("PokemonSaveCopy", "Copied %d files to %s", copied, name.c_str());
-  deleteOldCopies();
+  LOG_INF("PokemonSaveCopy", "Copied %u files to %s", static_cast<unsigned>(files.size()), name.c_str());
+  deleteOldCopies(keep);
+  made = std::move(name);
   return true;
 }
 
+SaveCopy describeCopy(const char* folder, const uint64_t stamp) {
+  SaveCopy copy;
+  copy.folder = folder;
+  copy.version = folder + STAMP_CHARS + 1;
+  copy.number = stamp;
+  const auto date = static_cast<uint32_t>(stamp / 10000);
+  const auto month = static_cast<uint8_t>(date / 100 % 100);
+  const auto day = static_cast<uint8_t>(date % 100);
+  copy.dated = date >= 20000000 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  if (!copy.dated) return copy;
+  // The number may have been counted up past the last minute of an hour.
+  const auto clock = static_cast<uint32_t>(stamp % 10000);
+  const uint32_t minutes = std::min<uint32_t>(clock / 100 * 60 + clock % 100, 24 * 60 - 1);
+  copy.time = {static_cast<uint16_t>(date / 10000), month, day, static_cast<uint8_t>(minutes / 60),
+               static_cast<uint8_t>(minutes % 60)};
+  return copy;
+}
+
+}  // namespace
+
+bool copyPokemonSave(const SaveCopyTime* now, const char* version) {
+  std::string made;
+  return makeCopy(now, version, nullptr, made);
+}
+
+bool listPokemonSaveCopies(std::vector<SaveCopy>& copies) {
+  copies.clear();
+  if (!Storage.exists(SAVE_COPY_ROOT)) return true;
+  if (!forEachEntry(SAVE_COPY_ROOT, [&](const char* name, const bool isDirectory) {
+        const uint64_t stamp = isDirectory ? stampOf(name) : 0;
+        if (stamp != 0) copies.push_back(describeCopy(name, stamp));
+        return true;
+      })) {
+    LOG_ERR("PokemonSaveCopy", "Could not list the copies");
+    copies.clear();
+    return false;
+  }
+  std::sort(copies.begin(), copies.end(), [](const SaveCopy& a, const SaveCopy& b) { return a.number > b.number; });
+  return true;
+}
+
+SaveRestoreReport restorePokemonSave(const std::string& folder, const SaveCopyTime* now, const char* version) {
+  SaveRestoreReport report;
+  const std::string source = pathIn(SAVE_COPY_ROOT, folder.c_str());
+  std::vector<std::string> files;
+  if (stampOf(folder.c_str()) == 0 || !listSaveFiles(source.c_str(), files) || !hasMainSave(files)) {
+    LOG_ERR("PokemonSaveCopy", "Cannot restore %s", folder.c_str());
+    report.result = SaveRestoreResult::CopyUnusable;
+    return report;
+  }
+  std::vector<std::string> current;
+  if (!makeCopy(now, version, folder.c_str(), report.currentGame) || !Storage.ensureDirectoryExists(SAVE_DIRECTORY) ||
+      !listSaveFiles(SAVE_DIRECTORY, current)) {
+    report.result = SaveRestoreResult::CurrentGameNotSaved;
+    return report;
+  }
+
+  report.result = SaveRestoreResult::FileFailed;
+  if (!copyFiles(source.c_str(), SAVE_DIRECTORY, files, report.failedFile)) return report;
+  // The game loads the newer of each A and B file, so one that is not in the
+  // copy could win over it. All of these are in the copy made above.
+  for (const std::string& name : current) {
+    if (std::find(files.begin(), files.end(), name) != files.end()) continue;
+    if (!Storage.remove(pathIn(SAVE_DIRECTORY, name.c_str()).c_str())) {
+      LOG_ERR("PokemonSaveCopy", "Could not take away %s", name.c_str());
+      report.failedFile = name;
+      return report;
+    }
+  }
+  LOG_INF("PokemonSaveCopy", "Restored %u files from %s", static_cast<unsigned>(files.size()), folder.c_str());
+  report.result = SaveRestoreResult::Restored;
+  return report;
+}
+
 #if !defined(POKEMON_SERVICE_HOST_TEST)
+namespace {
+bool localTime(SaveCopyTime& now) {
+  ReadingStatsDateTime clock{};
+  if (!getCurrentLocalReadingStatsDateTime(clock)) return false;
+  now = {clock.date.year, clock.date.month, clock.date.day, clock.hour, clock.minute};
+  return true;
+}
+}  // namespace
+
 bool copyPokemonSaveBeforeUpdate() {
   if (!devicePokemonExtrasStore().isFeatureEnabled(extras::Feature::CopyBeforeUpdate)) return true;
-  ReadingStatsDateTime clock{};
   SaveCopyTime now{};
-  const bool clockValid = getCurrentLocalReadingStatsDateTime(clock);
-  if (clockValid) now = {clock.date.year, clock.date.month, clock.date.day, clock.hour, clock.minute};
-  return copyPokemonSave(clockValid ? &now : nullptr, AppVersion::version());
+  return copyPokemonSave(localTime(now) ? &now : nullptr, AppVersion::version());
+}
+
+SaveRestoreReport restorePokemonSave(const std::string& folder) {
+  SaveCopyTime now{};
+  return restorePokemonSave(folder, localTime(now) ? &now : nullptr, AppVersion::version());
 }
 #endif
 
