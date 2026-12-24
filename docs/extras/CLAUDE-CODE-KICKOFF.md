@@ -48,13 +48,9 @@ Milestone M<N> of docs/extras/PLAN.md.
 
 ## Releasing a milestone to the device
 
-```
-The M<N> PR is merged. Tag extras as v2.1.0-extras.<N>-x4pro and push the tag. When the Release
-workflow finishes, give me the link to firmware-x4-pro.bin. Remind me to run
-scripts/extras/backup_sd_save.sh before I install it.
-```
-
-Install: copy the `.bin` to the SD card, then **Settings > System > SD Card Firmware Update**.
+Sergio starts **Actions > Publish extras build > Run workflow** on the branch `extras`, then installs the
+release with **Check for Updates** on the reader. The steps, with the backup before and the way back, are in
+[FLASH-LIST.md](FLASH-LIST.md).
 
 ## Pulling upstream changes
 

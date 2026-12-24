@@ -1,0 +1,188 @@
+name: Publish extras build
+
+# Makes a release the reader can install over Wi-Fi (Settings > System > Check for Updates).
+# Started by hand only: Actions > Publish extras build > Run workflow, on branch `extras`.
+#
+# The version is 2.1.0.<run number>: [pokemon] version in platformio.ini, then this workflow's own
+# counter. The updater compares four numbers (parseVersion in src/network/OtaUpdater.cpp), so each run
+# is newer than the one before and than a 2.1.0-dev build. test/pokemon_ota_update proves it.
+#
+# The updater takes the expected SHA-256 from the "digest" GitHub works out for each release file, not
+# from SHA256SUMS.txt. The release stays a draft, which readers cannot see, until that digest is checked.
+#
+# The tag is made with this workflow's own token, so it does not start release.yml.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-extras
+  cancel-in-progress: false
+
+jobs:
+  # Same steps as the firmware job in extras-checks.yml, plus the version. Keep the two in step.
+  firmware:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Only from extras
+        if: ${{ github.ref != 'refs/heads/extras' }}
+        run: |
+          echo "::error::Run this workflow on the branch extras, not on $GITHUB_REF_NAME."
+          exit 1
+
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Work out the version
+        id: version
+        run: |
+          set -euo pipefail
+          base=$(sed -n '/^\[pokemon\]/,/^\[/s/^version *= *//p' platformio.ini)
+          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::[pokemon] version in platformio.ini is '$base'. It must be three numbers."
+            exit 1
+          fi
+          echo "version=$base.$GITHUB_RUN_NUMBER" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          # Do not cache PlatformIO's Python virtual environment. It is tied to
+          # the runner's Python and can become invalid when restored elsewhere.
+          path: |
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: ${{ runner.os }}-platformio-py3.14-core6.1.19-extras-firmware-${{ hashFiles('platformio.ini', 'platformio.local.example.ini') }}
+
+      - name: Install PlatformIO Core
+        run: uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+
+      - name: Pin pioarduino core inside the platform penv
+        env:
+          PIO_ENV: pokemon-x4-pro
+        run: |
+          set -euo pipefail
+          # custom_sdkconfig runs a nested `pio run` from ~/.platformio/penv.
+          # Keep that core on the same version as the outer core.
+          # See https://github.com/pioarduino/platform-espressif32/issues/529
+          pio pkg install -e "$PIO_ENV"
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+
+      - name: Build pokemon-x4-pro firmware
+        env:
+          CROSSINK_RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: pio run -e pokemon-x4-pro
+
+      - name: Check version and size, and write the summary
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SLOT_BYTES: 6553600 # app0 and app1 in partitions.csv
+          MAX_PERCENT: 99
+        run: |
+          set -euo pipefail
+          cd .pio/build/pokemon-x4-pro
+          test -s firmware-x4-pro.bin
+          # The user agent carries the version About shows (src/util/BuildInfo.cpp). A build that reported
+          # an older version would be offered its own release again and again.
+          if ! grep -aqF "CrossInk-ESP32-$VERSION" firmware-x4-pro.bin; then
+            echo "::error::The firmware does not report version $VERSION."
+            exit 1
+          fi
+          sha256sum firmware-x4-pro.bin | tee SHA256SUMS.txt
+          size=$(stat -c %s firmware-x4-pro.bin)
+          percent=$(awk -v s="$size" -v m="$SLOT_BYTES" 'BEGIN { printf "%.2f", s * 100 / m }')
+          {
+            echo "### X4 Pro firmware $VERSION, commit $(git rev-parse --short HEAD)"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Size | $size bytes |"
+            echo "| Share of the $SLOT_BYTES-byte slot | $percent% (limit $MAX_PERCENT%) |"
+            echo "| Free | $((SLOT_BYTES - size)) bytes |"
+            echo "| SHA-256 | \`$(cut -d' ' -f1 SHA256SUMS.txt)\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ $((size * 100)) -gt $((SLOT_BYTES * MAX_PERCENT)) ]; then
+            echo "::error::Firmware is $size bytes, $percent% of the slot. The limit is $MAX_PERCENT%."
+            exit 1
+          fi
+
+      - name: Hand the files to the release job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: |
+            .pio/build/pokemon-x4-pro/firmware-x4-pro.bin
+            .pio/build/pokemon-x4-pro/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Apart from the build, so that only this job can write to the repo.
+  release:
+    needs: firmware
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }} # a fork: never fall back to the repo it came from
+      TAG: v${{ needs.firmware.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # the notes need the history and the last release's tag
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-files
+          path: dist
+
+      - name: Write the notes
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          # A re-run of an old run would offer old code. Its number is lower, so stop it here.
+          if [ -n "$last" ] && { [ "$last" = "$TAG" ] ||
+            [ "$(printf '%s\n' "$last" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; }; then
+            echo "::error::$TAG is not newer than the latest release, $last. Start a new run instead."
+            exit 1
+          fi
+          gh pr list --state merged --base extras --limit 1000 --json number,title,mergeCommit > pulls.json
+          python3 scripts/extras/release_notes.py --since "$last" < pulls.json | tee notes.md
+
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          # From here on a failure takes the draft away again. The tag is only made on publishing.
+          trap 'gh release delete "$TAG" --yes || true' ERR
+          gh release create "$TAG" dist/firmware-x4-pro.bin dist/SHA256SUMS.txt \
+            --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+          expected="sha256:$(cut -d' ' -f1 dist/SHA256SUMS.txt)"
+          digest=$(gh release view "$TAG" --json assets \
+            --jq '.assets[] | select(.name == "firmware-x4-pro.bin") | .digest')
+          if [ "$digest" != "$expected" ]; then
+            echo "::error::GitHub gives the digest '$digest' for firmware-x4-pro.bin, not '$expected'."
+            false
+          fi
+          trap - ERR
+          gh release edit "$TAG" --draft=false --prerelease=false --latest
+          echo "Published [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)." >> "$GITHUB_STEP_SUMMARY"
