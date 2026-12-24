@@ -104,8 +104,8 @@ otherwise patches go through Sergio.
   (Not `extras/...`: git cannot have a branch `extras` and a branch `extras/x` at the same time.)
 - Test firmware: **Actions > Release > Run workflow** on the branch gives a downloadable
   `firmware-x4-pro.bin` artifact with no release created.
-- Tagged builds: `v2.1.0-extras.N-x4pro`. The `-x4pro` suffix makes the workflow build the X4 Pro
-  firmware only and publish it as a prerelease.
+- Releases for the reader: **Actions > Publish extras build > Run workflow** on `extras` publishes
+  `v2.1.0.<run number>`, X4 Pro only, which **Check for Updates** installs. See [FLASH-LIST.md](FLASH-LIST.md).
 
 ## Milestones
 
