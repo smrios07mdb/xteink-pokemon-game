@@ -49,20 +49,23 @@ version. One made without a clock shows its number instead of a date.
 5. The reader restarts, because the running game still holds the old save in memory.
 
 If a file fails, the screen names it, says which copy is the game from before, and asks to restore that one.
+When there was no game before, it names the later copies only as the files from before a failed try.
 Every way out of that screen restarts.
 
-The game's files are then a mix of old and restored ones. Three small notes in `/.crosspoint-backups/` keep
+The game's files are then a mix of old and restored ones. Small notes in `/.crosspoint-backups/` keep
 track of that until a restore succeeds:
 
 - `restoring.txt`: the copy of the game from before the first try, or `none` when there was no game. It is
   written before the first file, so a power cut halfway leaves it too.
 - `restoring-mix.txt`: a fingerprint of the files as the failed try left them.
-- `restoring-later.txt`: if the files changed since then, the copy of what they were at the next try. Playing
-  changes them, but so can just opening Pokémon, so the screen then names both copies.
+- `restoring-later.txt`, then `restoring-later-2.txt` to `-8`: if the files changed since then, the copy of
+  what they were at the next try. After a power cut there is no fingerprint, so that copy is noted too.
+  Playing changes the files, but so can just opening Pokémon, so no note replaces another and the screen
+  names them all. After eight, further copies are not noted.
 
-The copies in the notes are never deleted, also not by a copy before an update. If a note cannot be read, no
-copy is deleted and a restore stops before it writes anything. With `none`, leftover files of a failed try are
-not called the game from before: the screen says to try again.
+The copies in the notes are never deleted, also not by a copy before an update, so the card can hold more
+than five. If a note cannot be read, no copy is deleted and a restore stops before it writes anything. With
+`none`, no later copy is ever called the game from before: it may hold only what a failed try left.
 
 Restoring again without playing in between makes no new copy when the newest one already has the same files, so
 the mix takes one of the five places, however often it fails.
