@@ -453,7 +453,7 @@ def run_smoke(args: argparse.Namespace) -> int:
             dictionary.mkdir()
             words = sorted(["accord", "aime", "après", "d'accord", "est", "histoire", "inspecteur", "école"])
             if args.clipping_selection:
-                # The touch test looks up whichever word is mid-page, so define every word in the book.
+                # The touch test looks up a plain word from the open page, so define every one in the book.
                 with zipfile.ZipFile(book) as archive:
                     text = " ".join(re.sub(r"<[^>]+>", " ", archive.read(name).decode())
                                     for name in archive.namelist() if name.endswith(".xhtml"))

@@ -4,9 +4,11 @@
 #include <Arduino.h>
 #include <Logging.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <string>
 
 #include "ClippingStore.h"
 #include "Epub/Section.h"
@@ -250,10 +252,25 @@ bool ClippingSelectionSmokeTest::tick() {
     case 1:
     case 5:
     case 17:
-    case 22:
       selectWord();
-      if (stage == 23) Dictionary::setLookupDictPathOverride("/dictionary-smoke/dict");
       break;
+    case 22: {
+      // The smoke dictionary defines the book's plain words, not tokens with digits or hyphens.
+      require(selection, "Expected text selector");
+      const auto plainWord = [&](const int index) {
+        const std::string text = selection->navigator.getLookup(*selection->navigator.getWordAt(index));
+        return text.size() > 3 &&
+               std::all_of(text.begin(), text.end(), [](const unsigned char c) { return c >= 'a' && c <= 'z'; });
+      };
+      int index = 0;
+      while (selection->navigator.getWordAt(index) && !plainWord(index)) ++index;
+      require(selection->navigator.getWordAt(index), "Fixture page has no plain word to look up");
+      selection->navigator.selectIndex(index);
+      LOG_INF("SMOKE", "Looking up: %s", selection->navigator.getLookup(*selection->navigator.getWordAt(index)));
+      Dictionary::setLookupDictPathOverride("/dictionary-smoke/dict");
+      selectWord();
+      break;
+    }
     case 2:
     case 6:
     case 9:
