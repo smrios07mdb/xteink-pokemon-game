@@ -67,4 +67,4 @@ same next trainer from `(towerRunSeed, towerRunWins)`.
 - **Trainer Card:** "Battle Passes: N  -  Tower best: M" once post-game is open.
 - Rematch and tower wins also count as a trainer win for the daily quests.
 
-Gate results: see PROGRESS.md, M5 row.
+Gate results: see progress/m5.md.

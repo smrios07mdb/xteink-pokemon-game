@@ -110,8 +110,8 @@ otherwise patches go through Sergio.
 
 Each milestone ends with: native tests green (minus the three upstream-known failures listed in
 `CLAUDE.md`), the compat test green, simulator screenshots of every new screen, firmware size
-recorded, and a row added to [PROGRESS.md](PROGRESS.md). Sergio play-tests on the device for at
-least two days before the next milestone starts.
+recorded, and a row for [PROGRESS.md](PROGRESS.md) in the pull request description. Sergio
+play-tests on the device for at least two days before the next milestone starts.
 
 ### M0: fork and safety net
 Status 2026-11-13: steps 1, 3, 4 and 6 are done (see PROGRESS.md). Steps 2, 5 and 7 need the Mac.
