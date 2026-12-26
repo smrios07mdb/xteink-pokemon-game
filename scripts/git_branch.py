@@ -199,7 +199,8 @@ def inject_version(env):
         if os.environ.get('CROSSINK_RELEASE_VERSION') and not os.environ.get('CROSSINK_RC_HASH')
         else get_crossink_version(project_dir)
     )
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", canonical_version):
+    # The fourth number is the run number of an extras release (.github/workflows/publish-extras.yml).
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?", canonical_version):
         canonical_version = "unknown"
     sdk_sha = run_git_value(os.path.join(project_dir, "freeink-sdk"), ["rev-parse", "HEAD"], "SDK SHA")
     if not re.fullmatch(r"[0-9a-f]{40}", sdk_sha):

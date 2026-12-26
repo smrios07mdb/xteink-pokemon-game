@@ -53,4 +53,9 @@ class SdFirmwareUpdateActivity : public Activity {
   void promptConfirmation();
   void onConfirmationResult(const ActivityResult& result);
   void performUpdate();
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  // Extras: set by a Yes to "Update anyway?", for one update.
+  bool updateWithoutSaveCopy = false;
+  void askUpdateWithoutSaveCopy();
+#endif
 };

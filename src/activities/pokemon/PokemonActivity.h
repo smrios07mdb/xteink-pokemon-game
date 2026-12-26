@@ -24,6 +24,9 @@ class PokemonActivity final : public Activity {
   PokemonActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  void onExit() override;
+#endif
   void loop() override;
   void render(RenderLock&&) override;
 
@@ -65,6 +68,17 @@ class PokemonActivity final : public Activity {
     Badges,
     HallOfFame,
     Settings,
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    Extras,  // Settings > Extras: one on/off row per extras feature
+    Quests,  // Menu > Quests: the day's three quests and Claim
+    Tower,   // M5: Gym Battle > Battle Tower (post-game)
+    RematchConfirm,  // M5: Yes/No before a rematch spends a Battle Pass
+    Trade,           // Menu > Trade offer: what the trader wants and gives
+    TradeConfirm,    // Yes/No before that Pokemon is given away
+    Safari,          // Menu > Safari Zone: the open visit
+    SafariConfirm,   // Yes/No: use a ticket, or (visit open) leave
+    Awards,          // Trainer Card > Awards: each award, its progress and reward
+#endif
     ResetFirst,
     ResetFinal,
     Message,
@@ -118,6 +132,9 @@ class PokemonActivity final : public Activity {
   // audit-round6.md item 2.6.
   void openNickname(uint32_t recordId, bool starter, Screen cancelScreen,
                     bool routeSuccessThroughPendingEvent = true);
+  // After a nickname prompt: back to the visit a Safari catch came from,
+  // otherwise on to the queue or the Menu.
+  void leaveNicknamePrompt();
   void finishStarter(const char* nickname);
   void showMessage(const char* message, Screen returnScreen);
   void buildUi(freeink::ui::FreeInkApp<24, 8>::ScreenType& screen);
@@ -126,6 +143,9 @@ class PokemonActivity final : public Activity {
   void renderFocused();
   void renderRowArt();
   void renderHeaderAndHints();
+  // A wild Pokemon in front of the player: picture, name, level, and a Poke Ball
+  // when the species was caught before (Event and Safari).
+  void renderWildPokemon(int contentTop, uint16_t speciesId, uint8_t level, pokemon::Gender gender, bool shiny);
   // `preserveSideEffects`: true when this (re)builds a BattleCombatant for a
   // Pokemon continuing the SAME already-in-progress battle (a voluntary/
   // forced mid-battle switch, or the opponent's team advancing to its next
@@ -157,6 +177,17 @@ class PokemonActivity final : public Activity {
   // when there was nothing to show.
   bool showReceivedItems();
   void renderReceivedItems(int contentTop);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Awards (docs/extras/features/15-awards.md). showAwards() hands over any
+  // reward that is due and shows the message; false when there is none.
+  bool showAwards(Screen returnScreen);
+  void openAwards();
+  void renderAwardsMessage(int contentTop);
+  void renderTrainerCardAwards();
+  Rect trainerCardAwardsRect() const;  // drawn and tapped
+  void awardRowText(int index, std::span<char> name, std::span<char> value, std::span<char> subtitle) const;
+  const char* awardsTitle(char* out, size_t size) const;
+#endif
   // Sends out gym team member `member` (real team index `teamIndex`): builds
   // the combatant, sets the trainer AI's skill for this gym, and restores what
   // it had left if the trainer withdrew it earlier (gymBench_). preserveSideEffects
@@ -272,6 +303,75 @@ class PokemonActivity final : public Activity {
   int listTop() const;
   int rowHeightForScreen() const;
   bool canEvolveFocused() const;
+  // Screen::Actions' buttons for the focused Pokemon: collectionActions(),
+  // plus the Day Care action in an Extras build.
+  pokemon::CollectionActionSet focusedActions() const;
+  const char* actionLabel(pokemon::CollectionAction action) const;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Re-reads the Menu's Day Care line or the Trainer Card's streak line when
+  // that screen opens, so drawing them costs no SD read per frame.
+  void refreshExtrasLine(Screen screen);
+  // M3: the Menu's Quests button shows while Daily quests is on.
+  bool menuShowsQuests() const;
+  // M3, Pokemon menu open: hatches a ready egg and asks for its nickname.
+  // False when there was nothing to hatch (or it could not be).
+  bool hatchEggIfReady();
+  // Screen::Quests: the rows drawn for the three quests and the Claim row.
+  void questRowLabel(int index, char* out, size_t size) const;
+  // M4, Pokemon menu open: the book boss message and the "Read on another
+  // device" minutes, once each, in one message. False when there is neither.
+  bool showExtrasNotices();
+  // What menu open does after the notices (or right away without them).
+  void continueInitialScreen();
+  // Traders (docs/extras/features/13-traders.md): the Menu button after Quests
+  // while an offer waits; -1 otherwise. Tapping it opens Screen::Trade.
+  int menuTradeIndex() const;
+  // Opens Screen::Trade, or says the trader left when the offer no longer holds.
+  void openTrade();
+  void activateTrade();
+  void confirmTrade();
+  void renderTradeOffer(int contentTop);
+  // Rival (docs/extras/features/12-rival.md): the Menu's last button while he
+  // waits; -1 otherwise. Tapping it starts the battle.
+  int menuRivalIndex() const;
+  void drawRivalButton(const Rect& cell, bool selected);
+  void startRivalBattle();
+  void finishRivalBattle(bool won, bool playerAlsoFainted);
+  // Safari Zone (docs/extras/features/14-safari-zone.md): a Menu button while a
+  // ticket or an open visit waits; -1 otherwise.
+  int menuSafariIndex() const;
+  // Asks before using a ticket, or before leaving an open visit.
+  void askSafari();
+  void playSafari(pokemon::extras::SafariAction action);
+  void renderSafari(int contentTop);
+  // The player's starter species, also from a save too old to have noted it.
+  uint16_t playerStarterSpecies();
+  // Starts a battle on the road-trainer path against challengeTeam(), with
+  // towerBattle_ or rivalPoint_ already set. Clears them when it cannot start.
+  bool enterExtrasTrainerBattle(uint8_t healCharges);
+  // XP for beating a whole team at once: battleVictoryXp per member, for the
+  // Pokemon that finished the battle.
+  uint32_t teamVictoryXp(std::span<const pokemon::GymTeamMember> team) const;
+  // M5 (docs/extras/M5-HOOKS.md): post-game rematches and Battle Tower.
+  bool postGameShown() const;
+  uint8_t partyTopLevel() const;
+  // Gym list confirm on a beaten gym: spends a pass and starts the rematch.
+  void startRematch(uint8_t gymIndex);
+  // Gym list tap on a beaten gym: checks a pass and a usable party, then asks.
+  void askRematch(uint8_t gymIndex);
+  // Screen::RematchConfirm's Yes or No.
+  void confirmRematch();
+  void finishRematch(uint8_t gymIndex, bool won);
+  // Gym list confirm: true when the row was the Battle Tower or a rematch.
+  bool openPostGameRow(uint8_t gymIndex);
+  void rematchRow(int local, uint8_t gymIndex);
+  // Screen::Tower rows: info rows, then the actions.
+  int towerRowCount() const;
+  void towerRowLabel(int index, char* out, size_t size) const;
+  void activateTowerRow();
+  bool enterTowerBattle();
+  void finishTowerBattle(bool won, bool playerAlsoFainted);
+#endif
   bool showsPartyHealthRows() const;
   bool showsMachineCapabilityRows() const;
   int rowsPerPage() const;
@@ -315,6 +415,39 @@ class PokemonActivity final : public Activity {
   // The "items received" list drawn instead of message_ while showingReceived_.
   std::array<uint8_t, pokemon::POKEMON_ITEM_ID_MAX> receivedSummary_{};
   bool showingReceived_ = false;
+  // The awards message drawn instead of message_; always false without extras.
+  bool showingAwards_ = false;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  pokemon::extras::AwardDelivery awardDelivery_{};
+  // Trainer Card and Awards screen, read when either opens: the awards earned
+  // and the reading stats' finished books.
+  uint16_t awardsEarned_ = 0;
+  uint32_t awardBooksRead_ = 0;
+#endif
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  char dayCareLine_[72]{};  // "Day Care: Eevee Lv 14"; empty = slot empty
+  char streakLine_[72]{};   // "Streak: 6 days (+30% XP)"; empty = hidden (no clock, or Streaks off)
+  char eggLine_[72]{};      // "Egg: 412 pages to go"; empty = no egg, or Eggs off
+  char ribbonLine_[72]{};   // "Books finished: 3"; empty = none yet
+  bool extrasNoticeContinues_ = false;  // the open Message is showExtrasNotices()'s
+  uint8_t eggPercent_ = 0;  // the Menu's egg bar, 0..100
+  uint8_t questReadyMask_ = 0;  // questRewardsReadyMask() when the Menu or Quests screen opened
+  char postGameLine_[72]{};  // "Battle Passes: 2  ·  Tower best: 7"; empty = post-game locked or off
+  // M5: the gym being rematched (0 = none) and its scaled team; a Battle
+  // Tower battle runs on the road-trainer path (ROAD_TRAINER_INDEX) with
+  // towerBattle_ set.
+  uint8_t rematchGym_ = 0;
+  uint8_t confirmRematchGym_ = 0;  // the gym Screen::RematchConfirm asks about
+  pokemon::extras::RematchTeam rematchTeam_{};
+  bool towerBattle_ = false;
+  // The rival point being fought (0 = none), also on the road-trainer path.
+  // His team can have six, so it sits in rematchTeam_.
+  uint8_t rivalPoint_ = 0;
+  // The offer on Screen::Trade, and the only one a Yes agrees to. level 0 = none.
+  pokemon::extras::TradeOffer tradeOffer_{};
+  char safariLog_[64]{};         // what the last Safari turn did
+  uint32_t safariCatchId_ = 0;   // the record a Safari catch just added
+#endif
   char message_[192]{};  // long enough for a 32-byte nickname inside a translated (up to ~2 bytes per letter) sentence
   pokemon::BattleCombatant battlePlayer_{};
   pokemon::BattleCombatant battleOpponent_{};

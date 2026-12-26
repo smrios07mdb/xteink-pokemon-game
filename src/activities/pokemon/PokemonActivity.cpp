@@ -24,6 +24,14 @@
 #include "components/icons/touchHeaderIcons.h"
 #include "components/pokemon/PokemonArt.h"
 #include "fontIds.h"
+#if defined(CROSSINK_POKEMON_EXTRAS)
+#include <PokemonExtrasLayout.h>
+
+#include "extras/ExtrasScreenHelpers.h"
+#include "pokemon/PokemonExtrasHealth.h"
+#include "pokemon/PokemonExtrasHooks.h"
+#include "pokemon/PokemonExtrasStore.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -72,6 +80,56 @@ const char* settingsActionLabel(const int index) {
                                               : tr(STR_POKEMON_RESET);
 }
 
+#if defined(CROSSINK_POKEMON_EXTRAS)
+// Extras (docs/extras/PLAN.md): the last Screen::Settings row opens
+// Screen::Extras, one toggle row per extras::Feature, saved in the extras file.
+constexpr int SETTINGS_EXTRAS_ROW = SETTINGS_TOGGLE_COUNT + 3;
+// M3: the Menu's ninth button (full width, after Settings) opens Screen::Quests.
+constexpr int MENU_QUESTS_INDEX = 8;
+// Screen::Trade: heading, picture, name and level above the buttons.
+constexpr int TRADE_OFFER_HEIGHT = 216;
+
+const char* extrasFeatureLabel(const int index) {
+  switch (static_cast<pokemon::extras::Feature>(index)) {
+    case pokemon::extras::Feature::Eggs:
+      return tr(STR_POKEMON_EXTRAS_EGGS);
+    case pokemon::extras::Feature::Streaks:
+      return tr(STR_POKEMON_EXTRAS_STREAKS);
+    case pokemon::extras::Feature::BookBoss:
+      return tr(STR_POKEMON_EXTRAS_BOOK_BOSS);
+    case pokemon::extras::Feature::KindleCredit:
+      return tr(STR_POKEMON_EXTRAS_KINDLE_CREDIT);
+    case pokemon::extras::Feature::PostGame:
+      return tr(STR_POKEMON_EXTRAS_POST_GAME);
+    case pokemon::extras::Feature::DayCare:
+      return tr(STR_POKEMON_EXTRAS_DAY_CARE);
+    case pokemon::extras::Feature::DailyQuests:
+      return tr(STR_POKEMON_EXTRAS_DAILY_QUESTS);
+    case pokemon::extras::Feature::PartySleepScreen:
+      return tr(STR_POKEMON_EXTRAS_PARTY_SLEEP_SCREEN);
+    case pokemon::extras::Feature::OpenFromBooks:
+      return tr(STR_POKEMON_EXTRAS_OPEN_FROM_BOOKS);
+    case pokemon::extras::Feature::Rival:
+      return tr(STR_POKEMON_EXTRAS_RIVAL);
+    case pokemon::extras::Feature::Traders:
+      return tr(STR_POKEMON_EXTRAS_TRADERS);
+    case pokemon::extras::Feature::Safari:
+      return tr(STR_POKEMON_SAFARI_ZONE);
+    case pokemon::extras::Feature::Awards:
+      return tr(STR_POKEMON_EXTRAS_AWARDS);
+    case pokemon::extras::Feature::CopyBeforeUpdate:
+      return tr(STR_POKEMON_EXTRAS_COPY_BEFORE_UPDATE);
+  }
+  return "";
+}
+
+const char* extrasFeatureValue(const int index) {
+  return pokemon::devicePokemonExtrasStore().isFeatureEnabled(static_cast<pokemon::extras::Feature>(index))
+             ? tr(STR_POKEMON_ON)
+             : tr(STR_POKEMON_OFF);
+}
+#endif
+
 // A trainer class's name (trainers met while reading), translated.
 const char* trainerClassName(const uint8_t classId) {
   switch (static_cast<pokemon::TrainerClass>(classId)) {
@@ -107,6 +165,12 @@ const char* speciesName(const uint16_t id) {
   const pokemon::SpeciesData* species = pokemon::speciesData(id);
   return species == nullptr ? "???" : species->name;
 }
+
+#if defined(CROSSINK_POKEMON_EXTRAS)
+const char* recordName(const pokemon::PokemonRecord& record) {
+  return record.nickname[0] == '\0' ? speciesName(record.speciesId) : record.nickname.data();
+}
+#endif
 
 const char* genderText(const pokemon::Gender gender) {
   if (gender == pokemon::Gender::Male) return tr(STR_POKEMON_MALE);
@@ -283,6 +347,11 @@ const char* collectionActionLabel(const pokemon::CollectionAction action) {
     case pokemon::CollectionAction::EvolutionPrompts:
       label = tr(STR_POKEMON_EVOLUTIONS);
       break;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case pokemon::CollectionAction::DayCare:
+      label = tr(STR_POKEMON_DAY_CARE_SEND);  // "Take" is chosen in PokemonActivity::actionLabel()
+      break;
+#endif
   }
   return label;
 }
@@ -792,6 +861,19 @@ void centered(const GfxRenderer& renderer, const int font, const int y, const ch
 }
 }  // namespace
 
+#if defined(CROSSINK_POKEMON_EXTRAS)
+// This file's helpers, for the screens in extras/ (extras/ExtrasScreenHelpers.h).
+namespace pokemon::extras::ui {
+const char* speciesName(const uint16_t id) { return ::speciesName(id); }
+const char* trainerClassName(const uint8_t classId) { return ::trainerClassName(classId); }
+const char* itemName(const pokemon::EvolutionItem item) { return ::itemName(item); }
+void centered(const GfxRenderer& renderer, const int font, const int y, const char* text,
+              const EpdFontFamily::Style style) {
+  ::centered(renderer, font, y, text, style);
+}
+}  // namespace pokemon::extras::ui
+#endif
+
 PokemonActivity::PokemonActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : Activity("Pokemon", renderer, mappedInput),
       service_(pokemon::devicePokemonService()),
@@ -811,14 +893,36 @@ void PokemonActivity::onEnter() {
   loadInitialScreen();
 }
 
+#if defined(CROSSINK_POKEMON_EXTRAS)
+void PokemonActivity::onExit() {
+  Activity::onExit();
+  pokemon::noteExtrasHealth("Pokemon screen closed");
+}
+#endif
+
 void PokemonActivity::loadInitialScreen() {
   const pokemon::ServiceStatus status = service_.loadSnapshot(snapshot_);
   if (status == pokemon::ServiceStatus::Empty) {
     setScreen(Screen::Starter);
   } else if (status != pokemon::ServiceStatus::Ok) {
     showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
-  } else if (!showReceivedItems()) {
-    setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+  } else {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    // Pokemon menu open (docs/extras/M3-HOOKS.md): a new day may have begun,
+    // and a ready egg hatches. Both best effort: a failure shows the menu.
+    // First, a Safari catch cut off mid-save: nothing may append a record before it.
+    service_.settleExtrasSafariCatch();
+    service_.refreshDailyQuests();
+    // M4: a book boss held for a full queue goes in now if there is room;
+    // then the boss message and the Kindle minutes, once.
+    if (service_.deliverHeldExtrasBoss() && !refreshSnapshot()) return;
+    if (showExtrasNotices()) return;
+    continueInitialScreen();
+#else
+    if (!showReceivedItems()) {
+      setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+    }
+#endif
   }
 }
 
@@ -884,6 +988,9 @@ void PokemonActivity::setScreen(const Screen screen, const int selected) {
   itemPanelOpen_ = false;
   itemPanelChoice_ = 0;
   uiReady_ = false;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  refreshExtrasLine(screen);
+#endif
   app_.setScreen(&PokemonActivity::screenBuilder, this);
   requestUpdate();
 }
@@ -914,6 +1021,16 @@ bool PokemonActivity::isChoiceButtonScreen() const {
     case Screen::EvolveConfirm:
     case Screen::Event:
     case Screen::Settings:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case Screen::RematchConfirm:
+    case Screen::Trade:
+    case Screen::TradeConfirm:
+    case Screen::Safari:
+    case Screen::SafariConfirm:
+    case Screen::Extras:
+    case Screen::Quests:
+    case Screen::Tower:
+#endif
     case Screen::Actions:
     case Screen::Moveset:
     case Screen::MovesetPick:
@@ -924,7 +1041,7 @@ bool PokemonActivity::isChoiceButtonScreen() const {
     case Screen::Message:
       // The "items received" list ends with its own OK button, so on the X4
       // Pro nobody reaches for the physical Back or Home key to leave it.
-      return showingReceived_;
+      return showingReceived_ || showingAwards_;
     default:
       return false;
   }
@@ -934,6 +1051,9 @@ bool PokemonActivity::isChoiceButtonScreen() const {
 // other choice screen is a 2-column grid like the main menu.
 int PokemonActivity::choiceColumns() const {
   if (screen_ == Screen::Settings || screen_ == Screen::Message) return 1;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (screen_ == Screen::Extras || screen_ == Screen::Quests || screen_ == Screen::Tower) return 1;
+#endif
   if (screen_ == Screen::Event) {
     const pokemon::PendingEvent* pending = pokemon::pendingEventFront(snapshot_.state);
     if (pending == nullptr || pending->kind == pokemon::PendingEventKind::Item) return 1;
@@ -953,7 +1073,11 @@ Rect PokemonActivity::choiceCellRect(const int index) const {
   const int columns = choiceColumns();
   const int rows = (count + columns - 1) / columns;
   int top = listTop();
-  if (screen_ == Screen::Event || screen_ == Screen::Message) {
+  bool bottomAnchored = screen_ == Screen::Event || screen_ == Screen::Message;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  bottomAnchored = bottomAnchored || screen_ == Screen::Safari;
+#endif
+  if (bottomAnchored) {
     const auto& metrics = UITheme::getInstance().getMetrics();
     top = renderer.getScreenHeight() - metrics.buttonHintsHeight - rows * MENU_GRID_ROW_HEIGHT - 8;
   }
@@ -998,14 +1122,23 @@ void PokemonActivity::movesetPickInfo(const int index, const pokemon::BattleReco
   moveInfoText(*move, pokemon::maxPpFor(move->pp, entry.ppUp[movesetSlot_]), text, textSize);
 }
 
-// Choice screens show every button at once, except Screen::MovesetPick: a
+// Choice screens show every button at once, except the ones that can outgrow
+// the screen and page (by whole rows) like a list: Screen::MovesetPick (a
 // high-level Pokemon can have more learnable moves than fit above the info
-// panel, so it pages (by whole rows) like a list.
+// panel) and Screen::Extras (one switch per feature).
 int PokemonActivity::choicePageSize() const {
   const int count = logicalCount();
-  if (screen_ != Screen::MovesetPick) return count;
-  const int available = itemPanelRect().y - 8 - listTop();
-  const int rows = std::max(1, available / MENU_GRID_ROW_HEIGHT);
+  int bottom = 0;
+  if (screen_ == Screen::MovesetPick) {
+    bottom = itemPanelRect().y - 8;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  } else if (screen_ == Screen::Extras) {
+    bottom = renderer.getScreenHeight() - UITheme::getInstance().getMetrics().buttonHintsHeight - 8;
+#endif
+  } else {
+    return count;
+  }
+  const int rows = std::max(1, (bottom - listTop()) / MENU_GRID_ROW_HEIGHT);
   return rows * choiceColumns();
 }
 
@@ -1061,15 +1194,41 @@ int PokemonActivity::logicalCount() const {
     case Screen::ResetFinal:
     case Screen::PcReleaseConfirm:
     case Screen::EvolveConfirm:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case Screen::RematchConfirm:
+    case Screen::Trade:
+    case Screen::TradeConfirm:
+    case Screen::SafariConfirm:
+#endif
       return screen_ == Screen::Move ? snapshot_.partyCount : 2;
     case Screen::Menu:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0) +
+             (menuSafariIndex() >= 0 ? 1 : 0) +
+             (menuRivalIndex() >= 0 ? 1 : 0);
+#else
       return 8;
+#endif
     case Screen::Settings:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      return SETTINGS_EXTRAS_ROW + 1;
+    case Screen::Extras:
+      return pokemon::extras::FEATURE_COUNT;
+    case Screen::Quests:
+      // The three quests, then Claim while a reward is ready.
+      return static_cast<int>(pokemon::extras::DAILY_QUEST_SLOTS) + (questReadyMask_ != 0 ? 1 : 0);
+    case Screen::Tower:
+      return towerRowCount();
+    case Screen::Safari:
+      return 4;  // Ball, Bait, Rock, Leave
+    case Screen::Awards:
+      return pokemon::extras::AWARD_COUNT;
+#endif
       return SETTINGS_TOGGLE_COUNT + 3;
     case Screen::Party:
       return pokemon::PARTY_SIZE;
     case Screen::Actions: {
-      const auto actions = pokemon::collectionActions(actionSource_ == Screen::Party, snapshot_.partyCount, canEvolveFocused());
+      const auto actions = focusedActions();
       return actions.count;
     }
     case Screen::Moveset:
@@ -1134,6 +1293,10 @@ int PokemonActivity::logicalCount() const {
     case Screen::BattleSwitch:
       return static_cast<int>(usablePartySlotCount());
     case Screen::GymList:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      // M5: one more row, Battle Tower, once post-game is open.
+      if (postGameShown()) return pokemon::GYM_COUNT + 1;
+#endif
       return pokemon::GYM_COUNT;
     case Screen::Badges:      // display-only Trainer Card, no selectable rows
     case Screen::HallOfFame:  // display-only, no selectable rows
@@ -1141,7 +1304,7 @@ int PokemonActivity::logicalCount() const {
     case Screen::PokedexDetail:
       return 0;
     case Screen::Message:
-      return showingReceived_ ? 1 : 0;  // the items-received list's OK
+      return showingReceived_ || showingAwards_ ? 1 : 0;  // the two lists' OK
   }
   return 0;
 }
@@ -1152,6 +1315,12 @@ int PokemonActivity::listTop() const {
   if (screen_ == Screen::Starter || screen_ == Screen::ResetFirst || screen_ == Screen::ResetFinal ||
       screen_ == Screen::PcReleaseConfirm || screen_ == Screen::EvolveConfirm)
     top += 72;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (screen_ == Screen::RematchConfirm || screen_ == Screen::TradeConfirm || screen_ == Screen::SafariConfirm) {
+    top += 72;
+  }
+  if (screen_ == Screen::Trade) top += TRADE_OFFER_HEIGHT;
+#endif
   if (screen_ == Screen::Gender) top += 180;
   if (screen_ == Screen::NicknameQuestion) top += 210;
   return top;
@@ -1167,6 +1336,455 @@ int PokemonActivity::listTop() const {
 bool PokemonActivity::canEvolveFocused() const {
   return focusedRecord_.recordId != 0 && pokemon::levelEvolutionAvailable(focusedRecord_) != nullptr;
 }
+
+pokemon::CollectionActionSet PokemonActivity::focusedActions() const {
+  pokemon::CollectionActionSet actions =
+      pokemon::collectionActions(actionSource_ == Screen::Party, snapshot_.partyCount, canEvolveFocused());
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Day Care (docs/extras/features/07-day-care.md): a boxed Pokemon only.
+  // "Send" needs the feature on and the slot empty; "Take" is offered on the
+  // Pokemon that is there even with the feature off, so the slot can always
+  // be emptied. Last in the list: upstream's buttons keep their places.
+  if (actionSource_ != Screen::Party && focusedRecordId_ != 0 && actions.count < actions.items.size()) {
+    auto& extrasStore = pokemon::devicePokemonExtrasStore();
+    const uint32_t resident = extrasStore.state().dayCareRecordId;
+    if (resident == focusedRecordId_ ||
+        (resident == 0 && extrasStore.isFeatureEnabled(pokemon::extras::Feature::DayCare))) {
+      actions.items[actions.count++] = pokemon::CollectionAction::DayCare;
+    }
+  }
+#endif
+  return actions;
+}
+
+const char* PokemonActivity::actionLabel(const pokemon::CollectionAction action) const {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (action == pokemon::CollectionAction::DayCare && focusedRecordId_ != 0 &&
+      pokemon::devicePokemonExtrasStore().state().dayCareRecordId == focusedRecordId_) {
+    return tr(STR_POKEMON_DAY_CARE_TAKE);
+  }
+#endif
+  return collectionActionLabel(action);
+}
+
+#if defined(CROSSINK_POKEMON_EXTRAS)
+bool PokemonActivity::menuShowsQuests() const {
+  return pokemon::devicePokemonExtrasStore().isFeatureEnabled(pokemon::extras::Feature::DailyQuests);
+}
+
+// --- Traders (docs/extras/features/13-traders.md) -----------------------------
+
+int PokemonActivity::menuTradeIndex() const {
+  if (tradeOffer_.level == 0) return -1;
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0);
+}
+
+void PokemonActivity::openTrade() {
+  const pokemon::ServiceStatus status = service_.loadExtrasTrade(tradeOffer_);
+  if (status != pokemon::ServiceStatus::Ok) {
+    tradeOffer_ = {};
+    // Only NotApplicable ends the offer; after a failed read it still waits.
+    showMessage(status == pokemon::ServiceStatus::NotApplicable ? tr(STR_POKEMON_TRADE_GONE)
+                                                                : tr(STR_POKEMON_SAVE_ERROR),
+                Screen::Menu);
+    return;
+  }
+  setScreen(Screen::Trade);
+}
+
+void PokemonActivity::activateTrade() {
+  if (selected_ == 0) {
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_TRADE_QUESTION), recordName(tradeOffer_.asked));
+    setScreen(Screen::TradeConfirm, /*selected=*/1);  // starts on No
+    return;
+  }
+  if (service_.declineExtrasTrade() == pokemon::ServiceStatus::StorageError) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
+  setScreen(Screen::Menu);
+}
+
+void PokemonActivity::confirmTrade() {
+  if (selected_ != 0) {
+    setScreen(Screen::Trade);
+    return;
+  }
+  const pokemon::extras::TradeOffer agreed = tradeOffer_;
+  const pokemon::ServiceStatus status = service_.acceptExtrasTrade(agreed);
+  if (!refreshSnapshot()) return;
+  if (status == pokemon::ServiceStatus::NotApplicable) {
+    showMessage(tr(STR_POKEMON_TRADE_GONE), Screen::Menu);
+    return;
+  }
+  if (status != pokemon::ServiceStatus::Ok) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
+  char text[sizeof(message_)];
+  snprintf(text, sizeof(text), tr(STR_POKEMON_TRADE_DONE), recordName(agreed.asked), speciesName(agreed.speciesId));
+  showMessage(text, Screen::Menu);
+}
+
+void PokemonActivity::renderTradeOffer(const int contentTop) {
+  const int columnWidth = renderer.getScreenWidth() / 2;
+  const auto column = [&](const int index, const char* heading, const uint16_t speciesId, const char* name) {
+    const int left = index * columnWidth;
+    const auto line = [&](const int font, const int y, const char* text, const EpdFontFamily::Style style) {
+      const std::string fitted = renderer.truncatedText(font, text, columnWidth - 16, style);
+      renderer.drawText(font, left + (columnWidth - renderer.getTextWidth(font, fitted.c_str(), style)) / 2, y,
+                        fitted.c_str(), true, style);
+    };
+    line(UI_10_FONT_ID, contentTop + 10, heading, EpdFontFamily::REGULAR);
+    pokemon::drawPokemonSpeciesArt(renderer, speciesId, true,
+                                   Rect{left + (columnWidth - 120) / 2, contentTop + 42, 120, 90});
+    line(UI_12_FONT_ID, contentTop + 142, name, EpdFontFamily::BOLD);
+    char level[32];
+    snprintf(level, sizeof(level), "%s %u", tr(STR_POKEMON_LEVEL), static_cast<unsigned>(tradeOffer_.level));
+    line(UI_10_FONT_ID, contentTop + 174, level, EpdFontFamily::REGULAR);
+  };
+  column(0, tr(STR_POKEMON_TRADE_GIVE), tradeOffer_.asked.speciesId, recordName(tradeOffer_.asked));
+  column(1, tr(STR_POKEMON_TRADE_GET), tradeOffer_.speciesId, speciesName(tradeOffer_.speciesId));
+}
+
+// --- Safari Zone (docs/extras/features/14-safari-zone.md) ----------------------
+
+int PokemonActivity::menuSafariIndex() const {
+  if (!service_.extrasSafariShown()) return -1;
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0);
+}
+
+void PokemonActivity::askSafari() {
+  const auto& state = pokemon::devicePokemonExtrasStore().state();
+  const bool leaving = pokemon::extras::safariVisitOpen(state);
+  if (leaving) {
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_SAFARI_LEAVE_QUESTION), static_cast<unsigned>(state.safariBalls));
+  } else {
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_SAFARI_ENTER),
+             static_cast<unsigned>(pokemon::extras::SAFARI_BALLS), static_cast<unsigned>(pokemon::extras::SAFARI_POKEMON),
+             static_cast<unsigned>(state.safariTickets));
+  }
+  setScreen(Screen::SafariConfirm, leaving ? 1 : 0);  // leaving cannot be undone: No is the safe start
+}
+
+void PokemonActivity::playSafari(const pokemon::extras::SafariAction action) {
+  using pokemon::extras::SafariAction;
+  using pokemon::extras::SafariOutcome;
+  const uint16_t species = pokemon::devicePokemonExtrasStore().state().safariSpeciesId;
+  pokemon::extras::SafariTurn turn{};
+  uint32_t recordId = 0;
+  const pokemon::ServiceStatus status = service_.playExtrasSafari(action, turn, recordId);
+  if (status != pokemon::ServiceStatus::Ok) {
+    showMessage(status == pokemon::ServiceStatus::BoxFull ? tr(STR_POKEMON_BOX_FULL) : tr(STR_POKEMON_SAVE_ERROR),
+                pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()) ? Screen::Safari
+                                                                                              : Screen::Menu);
+    return;
+  }
+  safariLog_[0] = '\0';
+  if (turn.outcome == SafariOutcome::Caught) {
+    if (!refreshSnapshot()) return;
+    safariCatchId_ = recordId;
+    nicknamePrompt_ = pokemon::PokemonPromptContext::forCaught(species, recordId);
+    snprintf(message_, sizeof(message_), tr(STR_POKEMON_NICKNAME_QUESTION), speciesName(species));
+    setScreen(Screen::NicknameQuestion);
+    return;
+  }
+  if (turn.outcome == SafariOutcome::Fled) {
+    snprintf(safariLog_, sizeof(safariLog_), tr(STR_POKEMON_SAFARI_FLED), speciesName(species));
+  } else if (action == SafariAction::Ball) {
+    snprintf(safariLog_, sizeof(safariLog_), tr(STR_POKEMON_BROKE_FREE), speciesName(species));
+  } else {
+    snprintf(safariLog_, sizeof(safariLog_), "%s",
+             action == SafariAction::Bait ? tr(STR_POKEMON_SAFARI_THREW_BAIT) : tr(STR_POKEMON_SAFARI_THREW_ROCK));
+  }
+  if (turn.visitOver) {
+    char text[sizeof(message_)];
+    const bool lastBall = turn.outcome == SafariOutcome::Stayed;
+    snprintf(text, sizeof(text), "%s\n%s%s%s", safariLog_, lastBall ? tr(STR_POKEMON_SAFARI_NO_BALLS) : "",
+             lastBall ? "\n" : "", tr(STR_POKEMON_SAFARI_OVER));
+    safariLog_[0] = '\0';
+    showMessage(text, Screen::Menu);
+    return;
+  }
+  setScreen(Screen::Safari, selected_);  // the same button stays under the finger
+}
+
+void PokemonActivity::renderSafari(const int contentTop) {
+  const auto& state = pokemon::devicePokemonExtrasStore().state();
+  if (!pokemon::extras::safariVisitOpen(state)) return;
+  renderWildPokemon(contentTop, state.safariSpeciesId, state.safariLevel,
+                    static_cast<pokemon::Gender>(state.safariGender), state.safariShiny != 0);
+  char line[128];
+  int y = contentTop + 224;
+  snprintf(line, sizeof(line), tr(STR_POKEMON_SAFARI_LEFT), static_cast<unsigned>(state.safariBalls),
+           static_cast<unsigned>(state.safariNumber), static_cast<unsigned>(pokemon::extras::SAFARI_POKEMON));
+  centered(renderer, UI_12_FONT_ID, y, line, EpdFontFamily::BOLD);
+  y += 44;
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  if (safariLog_[0] != '\0') {
+    centered(renderer, UI_10_FONT_ID, y, safariLog_);
+    y += lineHeight;
+  }
+  if (state.safariMood == pokemon::extras::SAFARI_MOOD_START) return;
+  snprintf(line, sizeof(line),
+           state.safariMood < pokemon::extras::SAFARI_MOOD_START ? tr(STR_POKEMON_SAFARI_CALM)
+                                                                 : tr(STR_POKEMON_SAFARI_ANGRY),
+           speciesName(state.safariSpeciesId));
+  for (const auto& wrapped : renderer.wrappedText(UI_10_FONT_ID, line, renderer.getScreenWidth() - 48, 3)) {
+    centered(renderer, UI_10_FONT_ID, y, wrapped.c_str());
+    y += lineHeight;
+  }
+}
+
+// --- Rival (docs/extras/features/12-rival.md) ---------------------------------
+
+int PokemonActivity::menuRivalIndex() const {
+  if (service_.extrasRivalPoint(snapshot_.state) == 0) return -1;
+  return MENU_QUESTS_INDEX + (menuShowsQuests() ? 1 : 0) + (menuTradeIndex() >= 0 ? 1 : 0) +
+         (menuSafariIndex() >= 0 ? 1 : 0);
+}
+
+void PokemonActivity::startRivalBattle() {
+  if (firstUsablePartySlot() < 0) {
+    showMessage(tr(STR_POKEMON_NO_USABLE_POKEMON), Screen::Menu);
+    return;
+  }
+  rivalPoint_ = service_.extrasRivalPoint(snapshot_.state);
+  towerBattle_ = false;
+  if (!pokemon::extras::buildRivalTeam(rivalPoint_, partyTopLevel(), playerStarterSpecies(), rematchTeam_)) {
+    rivalPoint_ = 0;
+    showMessage(tr(STR_POKEMON_NOT_APPLICABLE), Screen::Menu);
+    return;
+  }
+  // As many healing items as a gym leader (enterGymBattle()).
+  if (!enterExtrasTrainerBattle(/*healCharges=*/2)) showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+}
+
+void PokemonActivity::finishRivalBattle(const bool won, const bool playerAlsoFainted) {
+  const char* name = pokemon::extras::rivalName();
+  const uint8_t point = rivalPoint_;
+  const auto team = challengeTeam();
+  const uint32_t xp = teamVictoryXp(team);
+  const uint8_t level = team.empty() ? 0 : team[0].level;
+  rivalPoint_ = 0;
+  gymChallengeIndex_ = 0;
+  gymChallengeTeamProgress_ = 0;
+  char line[192];
+  if (!won) {
+    if (!refreshSnapshot()) return;
+    const int length = snprintf(line, sizeof(line), "%s\n", tr(STR_POKEMON_GYM_CHALLENGE_LOST));
+    snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_RIVAL_TRY_AGAIN), name);
+    showMessage(line, Screen::Menu);
+    return;
+  }
+  uint8_t reward = 0;
+  const uint32_t recordId =
+      battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount ? snapshot_.party[battlePartySlot_].recordId : 0;
+  if (service_.noteExtrasRivalWin(point, recordId, xp, level, reward) != pokemon::ServiceStatus::Ok) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
+  if (!refreshSnapshot()) return;
+  // Three short lines at most: 32-byte names keep them well inside `line`.
+  int length = snprintf(line, sizeof(line), tr(STR_POKEMON_TRAINER_DEFEATED), name);
+  if (playerAlsoFainted) {
+    length += snprintf(line + length, sizeof(line) - length, "\n");
+    length += snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_YOUR_POKEMON_FAINTED),
+                       speciesName(battlePlayer_.speciesId));
+  }
+  if (reward != 0) {
+    length += snprintf(line + length, sizeof(line) - length, "\n");
+    snprintf(line + length, sizeof(line) - length, tr(STR_POKEMON_TRAINER_LEFT_ITEM), name,
+             itemName(static_cast<pokemon::EvolutionItem>(reward)));
+  }
+  // The XP may have queued an evolution or a new move: go to it, as after a road trainer.
+  showMessage(line, pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+}
+
+// The Champion's picture and "Blue wants to battle!".
+void PokemonActivity::drawRivalButton(const Rect& cell, const bool selected) {
+  drawGridButton(cell, selected, "");
+  constexpr int artSize = 32;
+  constexpr int pad = 8;
+  const Rect art{cell.x + pad, cell.y + (cell.height - artSize) / 2, artSize, artSize};
+  // Black art would vanish inside a filled button.
+  if (selected) renderer.fillRect(art.x, art.y, art.width, art.height, false);
+  pokemon::drawPokemonTrainerArt(renderer, pokemon::CHAMPION_GYM_INDEX, art, false);
+  char label[64];
+  snprintf(label, sizeof(label), tr(STR_POKEMON_RIVAL_WAITING), pokemon::extras::rivalName());
+  // Beside the picture the words need two lines.
+  const int textX = art.x + artSize + pad;
+  const auto lines =
+      renderer.wrappedText(UI_10_FONT_ID, label, cell.x + cell.width - pad - textX, 2, EpdFontFamily::BOLD);
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+  int textY = cell.y + (cell.height - lineHeight * static_cast<int>(lines.size())) / 2;
+  for (const std::string& line : lines) {
+    renderer.drawText(UI_10_FONT_ID, textX, textY, line.c_str(), !selected, EpdFontFamily::BOLD);
+    textY += lineHeight;
+  }
+}
+
+bool PokemonActivity::showExtrasNotices() {
+  const bool boss = service_.takeExtrasBossNotice();
+  const uint16_t minutes = service_.takeExtrasKindleNotice();
+  if (!boss && minutes == 0) return false;
+  char kindle[96]{};
+  if (minutes == 1) {
+    snprintf(kindle, sizeof(kindle), "%s", tr(STR_POKEMON_KINDLE_CREDITED_ONE));
+  } else if (minutes > 1) {
+    snprintf(kindle, sizeof(kindle), tr(STR_POKEMON_KINDLE_CREDITED), static_cast<unsigned>(minutes));
+  }
+  char text[sizeof(message_)];
+  snprintf(text, sizeof(text), "%s%s%s", boss ? tr(STR_POKEMON_BOSS_DRAWN) : "", boss && minutes != 0 ? "\n" : "",
+           kindle);
+  showMessage(text, Screen::Menu);
+  extrasNoticeContinues_ = true;
+  return true;
+}
+
+void PokemonActivity::continueInitialScreen() {
+  extrasNoticeContinues_ = false;
+  // Awards already passed or newly earned: one message, then on as before.
+  if (showAwards(Screen::Menu)) {
+    extrasNoticeContinues_ = true;
+    return;
+  }
+  if (pokemon::pendingEventFront(snapshot_.state) == nullptr && hatchEggIfReady()) return;
+  if (!showReceivedItems()) {
+    setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+  }
+}
+
+bool PokemonActivity::hatchEggIfReady() {
+  uint32_t recordId = 0;
+  uint16_t speciesId = 0;
+  // BoxFull: the egg waits at 0 pages and the Menu's Egg line says why.
+  if (service_.hatchReadyEgg(recordId, speciesId) != pokemon::ServiceStatus::Ok || recordId == 0) return false;
+  if (!refreshSnapshot()) return true;  // it showed the error
+  // Same nickname flow as a catch: the record already exists.
+  nicknamePrompt_ = pokemon::PokemonPromptContext::forCaught(speciesId, recordId);
+  snprintf(message_, sizeof(message_), tr(STR_POKEMON_EGG_HATCHED_QUESTION), speciesName(speciesId));
+  setScreen(Screen::NicknameQuestion);
+  return true;
+}
+
+void PokemonActivity::questRowLabel(const int index, char* out, const size_t size) const {
+  if (size == 0) return;
+  out[0] = '\0';
+  const auto& state = pokemon::devicePokemonExtrasStore().state();
+  if (index >= static_cast<int>(pokemon::extras::DAILY_QUEST_SLOTS)) {
+    snprintf(out, size, "%s", tr(STR_POKEMON_QUESTS_CLAIM));
+    return;
+  }
+  const auto slot = static_cast<uint8_t>(index);
+  const pokemon::extras::QuestKind kind = pokemon::extras::questKindAt(state, slot);
+  const uint16_t target = pokemon::extras::questTarget(kind);
+  char name[48];
+  switch (kind) {
+    case pokemon::extras::QuestKind::Read20:
+    case pokemon::extras::QuestKind::Read40:
+    case pokemon::extras::QuestKind::Read60:
+      snprintf(name, sizeof(name), tr(STR_POKEMON_QUEST_READ), static_cast<unsigned>(target));
+      break;
+    case pokemon::extras::QuestKind::WinWild:
+      snprintf(name, sizeof(name), "%s", tr(STR_POKEMON_QUEST_WIN_WILD));
+      break;
+    case pokemon::extras::QuestKind::WinTrainer:
+      snprintf(name, sizeof(name), "%s", tr(STR_POKEMON_QUEST_WIN_TRAINER));
+      break;
+    case pokemon::extras::QuestKind::CatchAny:
+      snprintf(name, sizeof(name), "%s", tr(STR_POKEMON_QUEST_CATCH_ANY));
+      break;
+    case pokemon::extras::QuestKind::CatchNew:
+      snprintf(name, sizeof(name), "%s", tr(STR_POKEMON_QUEST_CATCH_NEW));
+      break;
+    case pokemon::extras::QuestKind::EggPages100:
+      snprintf(name, sizeof(name), "%s", tr(STR_POKEMON_QUEST_EGG_PAGES));
+      break;
+    case pokemon::extras::QuestKind::LevelUp:
+      snprintf(name, sizeof(name), "%s", tr(STR_POKEMON_QUEST_LEVEL_UP));
+      break;
+    case pokemon::extras::QuestKind::None:
+    default:
+      snprintf(out, size, "-");
+      return;
+  }
+  const uint8_t bit = static_cast<uint8_t>(1U << slot);
+  const uint16_t progress = std::min<uint16_t>(state.questProgress[slot], target);
+  if ((state.questRewardedMask & bit) != 0) {
+    snprintf(out, size, "%s  %u/%u  %s", name, static_cast<unsigned>(progress), static_cast<unsigned>(target),
+             tr(STR_POKEMON_QUEST_CLAIMED));
+  } else if ((state.questDoneMask & bit) != 0) {
+    snprintf(out, size, "%s  %u/%u  %s", name, static_cast<unsigned>(progress), static_cast<unsigned>(target),
+             tr(STR_POKEMON_QUEST_DONE));
+  } else {
+    snprintf(out, size, "%s  %u/%u", name, static_cast<unsigned>(progress), static_cast<unsigned>(target));
+  }
+}
+
+void PokemonActivity::refreshExtrasLine(const Screen screen) {
+  if (screen == Screen::Menu || screen == Screen::Quests) {
+    // Read from memory only: the Pokemon menu draws without an SD read.
+    auto& extrasStore = pokemon::devicePokemonExtrasStore();
+    eggLine_[0] = '\0';
+    eggPercent_ = 0;
+    if (extrasStore.isFeatureEnabled(pokemon::extras::Feature::Eggs)) {
+      const pokemon::extras::EggProgress egg = pokemon::extras::eggProgress(extrasStore.state());
+      if (egg.held && egg.ready) {
+        snprintf(eggLine_, sizeof(eggLine_), "%s", tr(STR_POKEMON_EGG_WAITING));
+        eggPercent_ = 100;
+      } else if (egg.held) {
+        snprintf(eggLine_, sizeof(eggLine_), tr(STR_POKEMON_EGG_LINE), static_cast<unsigned>(egg.pagesRemaining));
+        eggPercent_ = pokemon::extras::eggProgressPercent(egg.pagesRemaining, egg.totalPages);
+      }
+    }
+    if (screen == Screen::Quests) service_.refreshDailyQuests();  // a new day may have begun
+    questReadyMask_ = pokemon::extras::questRewardsReadyMask(extrasStore.state());
+  }
+  if (screen == Screen::Badges || screen == Screen::Awards) {
+    awardBooksRead_ = pokemon::readExtrasBooksRead();  // read only (SAVE-SAFETY R4)
+    awardsEarned_ = service_.extrasEarnedAwards(snapshot_.state, awardBooksRead_);
+  }
+  if (screen == Screen::Menu) {
+    // Reads the save and the asked Pokemon only while an offer is open.
+    if (service_.loadExtrasTrade(tradeOffer_) != pokemon::ServiceStatus::Ok) tradeOffer_ = {};
+    dayCareLine_[0] = '\0';
+    pokemon::PokemonRecord resident{};
+    if (service_.readDayCareRecord(resident)) {
+      snprintf(dayCareLine_, sizeof(dayCareLine_), tr(STR_POKEMON_DAY_CARE_LINE),
+               resident.nickname[0] == '\0' ? speciesName(resident.speciesId) : resident.nickname.data(),
+               static_cast<unsigned>(pokemon::levelForXp(resident.totalXp)));
+    }
+  } else if (screen == Screen::Badges) {
+    auto& extrasStore = pokemon::devicePokemonExtrasStore();
+    // M4: "Books finished: N", from memory, once there is one.
+    // M5: Battle Passes and the best tower run, once post-game is open.
+    postGameLine_[0] = '\0';
+    if (postGameShown()) {
+      snprintf(postGameLine_, sizeof(postGameLine_), tr(STR_POKEMON_POST_GAME_LINE),
+               static_cast<unsigned>(extrasStore.state().battlePasses),
+               static_cast<unsigned>(pokemon::extras::towerBestStreak(extrasStore.state())));
+    }
+    ribbonLine_[0] = '\0';
+    if (const uint16_t ribbons = pokemon::extras::booksFinishedRibbons(extrasStore.state()); ribbons > 0) {
+      snprintf(ribbonLine_, sizeof(ribbonLine_), tr(STR_POKEMON_BOOKS_FINISHED_LINE), static_cast<unsigned>(ribbons));
+    }
+    // Reads the firmware's reading stats, never writes them (SAVE-SAFETY R4).
+    // Hidden without a valid clock or with Streaks off.
+    streakLine_[0] = '\0';
+    if (!extrasStore.isFeatureEnabled(pokemon::extras::Feature::Streaks)) return;
+    const pokemon::extras::StreakInput streak = pokemon::readExtrasStreakInput();
+    if (!streak.clockValid) return;
+    const unsigned bonus = pokemon::extras::streakBonusPercent(extrasStore.state(), streak);
+    if (streak.streakDays == 1) {
+      snprintf(streakLine_, sizeof(streakLine_), tr(STR_POKEMON_STREAK_LINE_ONE), bonus);
+    } else {
+      snprintf(streakLine_, sizeof(streakLine_), tr(STR_POKEMON_STREAK_LINE), static_cast<unsigned>(streak.streakDays),
+               bonus);
+    }
+  }
+}
+#endif
 
 bool PokemonActivity::showsPartyHealthRows() const {
   if (screen_ == Screen::Party || screen_ == Screen::BattleSwitch) return true;
@@ -1232,6 +1850,10 @@ pokemon::PokemonRecord PokemonActivity::selectedRecord() const {
 
 void PokemonActivity::showMessage(const char* message, const Screen returnScreen) {
   showingReceived_ = false;
+  showingAwards_ = false;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  extrasNoticeContinues_ = false;
+#endif
   snprintf(message_, sizeof(message_), "%s", message == nullptr ? "" : message);
   returnScreen_ = returnScreen;
   setScreen(Screen::Message);
@@ -1245,6 +1867,25 @@ void PokemonActivity::finishStarter(const char* nickname) {
   }
   if (!refreshSnapshot()) return;
   setScreen(Screen::Menu);
+}
+
+void PokemonActivity::leaveNicknamePrompt() {
+  const Screen next = pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  const bool fromSafari = safariCatchId_ != 0 && nicknamePrompt_.recordId == safariCatchId_;
+  safariCatchId_ = 0;
+  nicknamePrompt_ = {};
+  if (fromSafari) {
+    service_.settleExtrasSafariCatch();  // only when the catch's last save failed
+    if (pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()))
+      setScreen(Screen::Safari);
+    else
+      showMessage(tr(STR_POKEMON_SAFARI_OVER), next);
+    return;
+  }
+#endif
+  nicknamePrompt_ = {};
+  setScreen(next);
 }
 
 void PokemonActivity::openNickname(const uint32_t recordId, const bool starter, const Screen cancelScreen,
@@ -1269,10 +1910,12 @@ void PokemonActivity::openNickname(const uint32_t recordId, const bool starter, 
           finishStarter(keyboardResult->text.c_str());
         } else if (service_.renamePokemon(recordId, keyboardResult->text) == pokemon::ServiceStatus::Ok) {
           if (!refreshSnapshot()) return;
-          nicknamePrompt_ = {};
-          setScreen(routeSuccessThroughPendingEvent
-                        ? (pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event)
-                        : cancelScreen);
+          if (routeSuccessThroughPendingEvent) {
+            leaveNicknamePrompt();
+          } else {
+            nicknamePrompt_ = {};
+            setScreen(cancelScreen);
+          }
         } else {
           showMessage(tr(STR_POKEMON_SAVE_ERROR), routeSuccessThroughPendingEvent ? Screen::Menu : cancelScreen);
         }
@@ -1781,6 +2424,11 @@ bool PokemonActivity::enterBattle(const pokemon::PendingEvent& pending) {
   if (slot < 0 || !setupBattlePlayer(slot)) return false;
   setupBattleOpponent(pending.speciesId, pending.level, {}, pending.gender, pending.isShiny);
   gymChallengeIndex_ = 0;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  rematchGym_ = 0;
+  towerBattle_ = false;
+  rivalPoint_ = 0;
+#endif
   forcedBattleSwitch_ = false;
   battleRunAttempts_ = 0;
   snprintf(battleLog_, sizeof(battleLog_), tr(STR_POKEMON_GO), speciesName(battlePlayer_.speciesId));
@@ -1799,6 +2447,10 @@ void PokemonActivity::setupGymOpponent(const uint8_t teamIndex, const pokemon::G
                             : gymChallengeIndex_ <= 3                ? 1
                             : gymChallengeIndex_ <= 8                ? 2
                                                                      : 3;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (towerBattle_) battleOpponent_.aiSkill = 3;  // M5: Battle Tower trainers play like the Elite Four
+  if (rivalPoint_ != 0) battleOpponent_.aiSkill = pokemon::extras::rivalAiSkill(rivalPoint_);
+#endif
   if (teamIndex >= gymBench_.size() || !gymBench_[teamIndex].saved) return;
   const GymBenchState& bench = gymBench_[teamIndex];
   battleOpponent_.currentHp = std::min(bench.currentHp, battleOpponent_.maxHp);
@@ -1809,11 +2461,20 @@ void PokemonActivity::setupGymOpponent(const uint8_t teamIndex, const pokemon::G
 }
 
 std::span<const pokemon::GymTeamMember> PokemonActivity::challengeTeam() const {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (rivalPoint_ != 0) return {rematchTeam_.members.data(), rematchTeam_.count};
+#endif
   if (gymChallengeIndex_ == ROAD_TRAINER_INDEX) return {roadTeam_.members.data(), roadTeam_.count};
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (rematchGym_ != 0 && rematchGym_ == gymChallengeIndex_) return {rematchTeam_.members.data(), rematchTeam_.count};
+#endif
   return pokemon::gymTeamFor(gymChallengeIndex_);
 }
 
 const char* PokemonActivity::challengeTrainerName() const {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (rivalPoint_ != 0) return pokemon::extras::rivalName();
+#endif
   if (gymChallengeIndex_ == ROAD_TRAINER_INDEX) return trainerClassName(roadTrainerClass_);
   const pokemon::GymData* gym = pokemon::gymData(gymChallengeIndex_);
   return gym == nullptr ? "?" : gym->leaderName;
@@ -1827,6 +2488,11 @@ bool PokemonActivity::enterTrainerBattle(const pokemon::PendingEvent& pending) {
   roadTeam_ = team;
   roadTrainerClass_ = static_cast<uint8_t>(pending.speciesId);
   gymChallengeIndex_ = ROAD_TRAINER_INDEX;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  rematchGym_ = 0;
+  towerBattle_ = false;
+  rivalPoint_ = 0;
+#endif
   gymChallengeTeamProgress_ = 0;
   for (size_t i = 0; i < pokemon::MAX_GYM_TEAM_SIZE; ++i) gymTeamOrder_[i] = static_cast<uint8_t>(i);
   gymBench_ = {};
@@ -1846,6 +2512,16 @@ bool PokemonActivity::enterTrainerBattle(const pokemon::PendingEvent& pending) {
 }
 
 void PokemonActivity::finishTrainerBattle(const bool won, const bool playerAlsoFainted) {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (towerBattle_) {
+    finishTowerBattle(won, playerAlsoFainted);
+    return;
+  }
+  if (rivalPoint_ != 0) {
+    finishRivalBattle(won, playerAlsoFainted);
+    return;
+  }
+#endif
   const char* trainerName = trainerClassName(roadTrainerClass_);
   gymChallengeIndex_ = 0;
   gymChallengeTeamProgress_ = 0;
@@ -1876,7 +2552,15 @@ void PokemonActivity::finishTrainerBattle(const bool won, const bool playerAlsoF
 }
 
 bool PokemonActivity::enterGymBattle(const uint8_t gymIndex) {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  towerBattle_ = false;
+  rivalPoint_ = 0;
+  const std::span<const pokemon::GymTeamMember> team =
+      rematchGym_ == gymIndex ? std::span<const pokemon::GymTeamMember>(rematchTeam_.members.data(), rematchTeam_.count)
+                              : pokemon::gymTeamFor(gymIndex);
+#else
   const auto team = pokemon::gymTeamFor(gymIndex);
+#endif
   if (team.empty()) return false;
   const int slot = firstUsablePartySlot();
   if (slot < 0 || !setupBattlePlayer(slot)) return false;
@@ -1998,6 +2682,9 @@ void PokemonActivity::resolveBattleAsPass() {
     // clear, so this just drops the in-progress challenge silently.
     gymChallengeIndex_ = 0;
     gymChallengeTeamProgress_ = 0;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    rematchGym_ = 0;  // the pass was spent when the rematch started
+#endif
     setScreen(Screen::GymList);
     return;
   }
@@ -2166,6 +2853,9 @@ void PokemonActivity::finishBattleAfterWildFainted() {
     showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
     return;
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  service_.noteWildBattleWon();  // daily quests; extras only, best effort
+#endif
   if (!refreshSnapshot()) return;
   char line[96];
   if (playerAlsoFainted) {
@@ -2203,7 +2893,12 @@ void PokemonActivity::advanceGymOpponentOrFinish(const bool playerAlsoFainted) {
     // voluntarily switched (never the Champion - see gymTeamOrder_'s doc
     // comment), so this indirection is always safe even where it's a no-op.
     pokemon::GymTeamMember next = team[gymTeamOrder_[gymChallengeTeamProgress_]];
-    if (gymChallengeIndex_ == pokemon::CHAMPION_GYM_INDEX && gymChallengeTeamProgress_ == team.size() - 1) {
+    bool championSlotFromTeam = false;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    championSlotFromTeam = rematchGym_ == gymChallengeIndex_;  // buildRematchTeam() already swapped and scaled it
+#endif
+    if (!championSlotFromTeam && gymChallengeIndex_ == pokemon::CHAMPION_GYM_INDEX &&
+        gymChallengeTeamProgress_ == team.size() - 1) {
       // The Champion's final slot sends out the evolution that counters
       // the player's own starter in the real games - see
       // championFinalSlotFor(). The starter's species is recorded once at
@@ -2254,6 +2949,12 @@ void PokemonActivity::finishGymChallenge(const bool won, const bool playerAlsoFa
   const uint8_t gymIndex = gymChallengeIndex_;
   gymChallengeIndex_ = 0;
   gymChallengeTeamProgress_ = 0;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (rematchGym_ != 0 && rematchGym_ == gymIndex) {
+    finishRematch(gymIndex, won);
+    return;
+  }
+#endif
   if (!won) {
     if (!refreshSnapshot()) return;
     showMessage(tr(STR_POKEMON_GYM_CHALLENGE_LOST), Screen::GymList);
@@ -2344,11 +3045,32 @@ void PokemonActivity::activate() {
       } else if (nicknamePrompt_.isStarter())
         finishStarter("");
       else {
-        nicknamePrompt_ = {};
-        setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+        leaveNicknamePrompt();
       }
       return;
     case Screen::Menu:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      if (selected_ == menuTradeIndex()) {
+        openTrade();
+        return;
+      }
+      if (selected_ == menuRivalIndex()) {
+        startRivalBattle();
+        return;
+      }
+      if (selected_ == menuSafariIndex()) {
+        safariLog_[0] = '\0';
+        if (pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()))
+          setScreen(Screen::Safari);
+        else
+          askSafari();
+        return;
+      }
+      if (menuShowsQuests() && selected_ == MENU_QUESTS_INDEX) {
+        setScreen(Screen::Quests);
+        return;
+      }
+#endif
       if (selected_ == 0)
         setScreen(Screen::Party);
       else if (selected_ == 1)
@@ -2366,7 +3088,75 @@ void PokemonActivity::activate() {
       else
         setScreen(Screen::Settings);
       return;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case Screen::Quests: {
+      // Only the Claim row acts; the quest rows are read-only.
+      if (selected_ < static_cast<int>(pokemon::extras::DAILY_QUEST_SLOTS)) return;
+      pokemon::extras::QuestRewards granted{};
+      const pokemon::ServiceStatus status = service_.claimQuestRewards(granted);
+      if (status == pokemon::ServiceStatus::NotApplicable) {
+        showMessage(tr(STR_POKEMON_QUESTS_NOTHING), Screen::Quests);
+        return;
+      }
+      if (status != pokemon::ServiceStatus::Ok) {
+        showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Quests);
+        return;
+      }
+      // The items went into the bag like upstream's drops: show them on the
+      // usual "items received" list.
+      if (!refreshSnapshot()) return;
+      if (!showReceivedItems()) setScreen(Screen::Quests);
+      return;
+    }
+    case Screen::Tower:
+      activateTowerRow();
+      return;
+    case Screen::Trade:
+      activateTrade();
+      return;
+    case Screen::TradeConfirm:
+      confirmTrade();
+      return;
+    case Screen::RematchConfirm:
+      confirmRematch();
+      return;
+    case Screen::Safari:
+      if (selected_ == 3)
+        askSafari();
+      else
+        playSafari(static_cast<pokemon::extras::SafariAction>(selected_));
+      return;
+    case Screen::SafariConfirm: {
+      const bool leaving = pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state());
+      if (selected_ != 0) {
+        setScreen(leaving ? Screen::Safari : Screen::Menu);
+        return;
+      }
+      const pokemon::ServiceStatus status = leaving ? service_.leaveExtrasSafari() : service_.beginExtrasSafari();
+      if (status == pokemon::ServiceStatus::Ok)
+        setScreen(leaving ? Screen::Menu : Screen::Safari);
+      else
+        showMessage(status == pokemon::ServiceStatus::BoxFull ? tr(STR_POKEMON_BOX_FULL) : tr(STR_POKEMON_SAVE_ERROR),
+                    Screen::Menu);
+      return;
+    }
+    case Screen::Extras: {
+      const auto feature = static_cast<pokemon::extras::Feature>(selected_);
+      auto& extrasStore = pokemon::devicePokemonExtrasStore();
+      if (!extrasStore.setFeatureEnabled(feature, !extrasStore.isFeatureEnabled(feature)))
+        showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Extras);
+      else
+        setScreen(Screen::Extras, selected_);
+      return;
+    }
+#endif
     case Screen::Settings:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      if (selected_ == SETTINGS_EXTRAS_ROW) {
+        setScreen(Screen::Extras);
+        return;
+      }
+#endif
       if (selected_ < SETTINGS_TOGGLE_COUNT) {
         uint8_t& value = settingsToggleValue(selected_);
         const uint8_t previous = value;
@@ -2398,7 +3188,7 @@ void PokemonActivity::activate() {
       return;
     case Screen::Actions: {
       const bool party = actionSource_ == Screen::Party;
-      const auto actions = pokemon::collectionActions(party, snapshot_.partyCount, canEvolveFocused());
+      const auto actions = focusedActions();
       if (selected_ < 0 || selected_ >= actions.count) return;
       switch (actions.items[selected_]) {
         case pokemon::CollectionAction::Summary:
@@ -2468,6 +3258,36 @@ void PokemonActivity::activate() {
           }
           return;
         }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+        case pokemon::CollectionAction::DayCare: {
+          // Extras state only: neither branch writes the main save.
+          if (focusedRecord_.recordId == 0) return;
+          const char* name = focusedRecord_.nickname[0] == '\0' ? speciesName(focusedRecord_.speciesId)
+                                                                : focusedRecord_.nickname.data();
+          char text[sizeof(message_)];
+          if (pokemon::devicePokemonExtrasStore().state().dayCareRecordId == focusedRecordId_) {
+            if (service_.takeFromDayCare() != pokemon::ServiceStatus::Ok) {
+              showMessage(tr(STR_POKEMON_SAVE_ERROR), actionSource_);
+              return;
+            }
+            snprintf(text, sizeof(text), tr(STR_POKEMON_DAY_CARE_TAKEN), name);
+          } else {
+            auto result = pokemon::extras::DayCareSendResult::InvalidRecord;
+            if (service_.sendToDayCare(focusedRecordId_, result) != pokemon::ServiceStatus::Ok) {
+              showMessage(tr(STR_POKEMON_SAVE_ERROR), actionSource_);
+              return;
+            }
+            if (result == pokemon::extras::DayCareSendResult::Sent ||
+                result == pokemon::extras::DayCareSendResult::AlreadyThere) {
+              snprintf(text, sizeof(text), tr(STR_POKEMON_DAY_CARE_SENT), name);
+            } else {
+              snprintf(text, sizeof(text), "%s", tr(STR_POKEMON_DAY_CARE_UNAVAILABLE));
+            }
+          }
+          showMessage(text, actionSource_);
+          return;
+        }
+#endif
       }
       break;
     }
@@ -3084,6 +3904,9 @@ void PokemonActivity::activate() {
         showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
         return;
       }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      service_.noteWildBattleWon();  // a catch is a won battle (it gave the battle XP above)
+#endif
       if (!refreshSnapshot()) return;
       nicknamePrompt_ = pokemon::PokemonPromptContext::forCaught(caughtSpecies, caughtRecordId);
       snprintf(message_, sizeof(message_), tr(STR_POKEMON_NICKNAME_QUESTION), speciesName(caughtSpecies));
@@ -3092,6 +3915,10 @@ void PokemonActivity::activate() {
     }
     case Screen::GymList: {
       const auto gymIndex = static_cast<uint8_t>(selected_ + 1);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      if (openPostGameRow(gymIndex)) return;
+      rematchGym_ = 0;
+#endif
       if (pokemon::gymProgressFor(snapshot_.state.battleProgress, gymIndex) != pokemon::GymProgress::Available) {
         showMessage(tr(STR_POKEMON_NOT_APPLICABLE), Screen::GymList);
         return;
@@ -3109,8 +3936,18 @@ void PokemonActivity::activate() {
       // doubles as "open the Champion's tile" once there's something to
       // open - see renderTrainerCard()'s matching frame-drawn hint and
       // loop()'s touch-tap handling for the same gate on touch devices.
-      if (service_.peekHallOfFame().cleared) setScreen(Screen::HallOfFame);
+      if (service_.peekHallOfFame().cleared) {
+        setScreen(Screen::HallOfFame);
+        return;
+      }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      if (trainerCardAwardsRect().height > 0) openAwards();
+#endif
       return;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case Screen::Awards:
+      return;  // display-only
+#endif
     case Screen::HallOfFame:
       return;  // display-only, nothing to activate
     case Screen::ResetFirst:
@@ -3157,6 +3994,12 @@ void PokemonActivity::activate() {
       setScreen(Screen::Pc);
       return;
     case Screen::Message:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      if (extrasNoticeContinues_) {
+        continueInitialScreen();
+        return;
+      }
+#endif
       setScreen(returnScreen_);
       return;
   }
@@ -3179,8 +4022,7 @@ void PokemonActivity::goBack() {
       if (nicknamePrompt_.isStarter())
         setScreen(Screen::Gender);
       else {
-        nicknamePrompt_ = {};
-        setScreen(pokemon::pendingEventFront(snapshot_.state) == nullptr ? Screen::Menu : Screen::Event);
+        leaveNicknamePrompt();
       }
       return;
     case Screen::Summary:
@@ -3262,12 +4104,36 @@ void PokemonActivity::goBack() {
       setScreen(Screen::Pokedex, static_cast<int>(pokedexSpecies_ - 1U));
       return;
     case Screen::Message:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      if (extrasNoticeContinues_) {
+        continueInitialScreen();
+        return;
+      }
+#endif
       setScreen(returnScreen_);
       return;
     case Screen::ResetFirst:
     case Screen::ResetFinal:
       setScreen(Screen::Settings);
       return;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case Screen::Extras:
+      setScreen(Screen::Settings, SETTINGS_EXTRAS_ROW);
+      return;
+    case Screen::Tower:
+      setScreen(Screen::GymList, pokemon::GYM_COUNT);
+      return;
+    case Screen::TradeConfirm:
+      setScreen(Screen::Trade);
+      return;
+    case Screen::RematchConfirm:
+      setScreen(Screen::GymList, confirmRematchGym_ > 0 ? confirmRematchGym_ - 1 : 0);
+      return;
+    case Screen::SafariConfirm:
+      setScreen(pokemon::extras::safariVisitOpen(pokemon::devicePokemonExtrasStore().state()) ? Screen::Safari
+                                                                                              : Screen::Menu);
+      return;
+#endif
     case Screen::PcReleaseConfirm:
     case Screen::EvolveConfirm:
       setScreen(Screen::Actions);
@@ -3275,6 +4141,11 @@ void PokemonActivity::goBack() {
     case Screen::HallOfFame:
       setScreen(Screen::Badges);
       return;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    case Screen::Awards:
+      setScreen(Screen::Badges);
+      return;
+#endif
     default:
       setScreen(Screen::Menu);
       return;
@@ -3327,7 +4198,7 @@ void PokemonActivity::loop() {
   // stub on CAP_TOUCH=0 builds (X3), so this compiles to nothing there.
   // The items-received list closes from its OK button only (the choice-button
   // dispatch below), so a stray tap on the list does not skip it.
-  if (screen_ == Screen::Message && !showingReceived_) {
+  if (screen_ == Screen::Message && !showingReceived_ && !showingAwards_) {
     int x = 0, y = 0;
     if (mappedInput.wasScreenTapped(x, y)) {
       activate();
@@ -3341,6 +4212,15 @@ void PokemonActivity::loop() {
   // draws into (trainerCardCells()), so a tap can never land somewhere the
   // drawing doesn't agree with. wasTapInRect() is a no-op stub on
   // CAP_TOUCH=0 builds (X3), so this compiles to nothing there.
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (screen_ == Screen::Badges && mappedInput.hasTouchHardware()) {
+    const Rect awards = trainerCardAwardsRect();
+    if (awards.height > 0 && mappedInput.wasTapInRect(awards.x, awards.y, awards.width, awards.height)) {
+      openAwards();
+      return;
+    }
+  }
+#endif
   if (screen_ == Screen::Badges && mappedInput.hasTouchHardware() && service_.peekHallOfFame().cleared) {
     pokemon::PokemonUiRect cells[pokemon::GYM_COUNT]{};
     if (trainerCardCells(cells, pokemon::GYM_COUNT, /*hallOfFame=*/false) == pokemon::GYM_COUNT) {
@@ -3379,7 +4259,7 @@ void PokemonActivity::loop() {
   if (isChoiceButtonScreen()) {
     const int pageSize = choicePageSize();
     if (pageSize < count) {
-      // Paged (MovesetPick): swipe up/down turns the page, as on a list.
+      // Paged (see choicePageSize()): swipe up/down turns the page, as on a list.
       const auto swipe = mappedInput.wasSwipe();
       if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
         selected_ = swipe == MappedInputManager::SwipeDir::Up
@@ -3654,6 +4534,16 @@ void PokemonActivity::buildRows() {
   for (int local = 0; local < rowCount_; ++local) {
     const int index = start + local;
     switch (screen_) {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::Awards: {
+        char name[48];
+        char value[24];
+        awardRowText(index, name, value, subtitles_[local]);
+        row(local, name, value);
+        rows_[local].subtitle = subtitles_[local].data();
+        break;
+      }
+#endif
       case Screen::Starter:
         row(local, index < STARTER_RECEIVE_SAVE_INDEX ? speciesName(STARTERS[index]) : tr(STR_POKEMON_RECEIVE_SAVE));
         break;
@@ -3665,6 +4555,10 @@ void PokemonActivity::buildRows() {
       case Screen::ResetFinal:
       case Screen::PcReleaseConfirm:
       case Screen::EvolveConfirm:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::RematchConfirm:
+      case Screen::TradeConfirm:
+#endif
         row(local, index == 0 ? tr(STR_YES) : tr(STR_NO));
         break;
       // Unreachable in practice: isListScreen() excludes Screen::Menu (it
@@ -3680,7 +4574,33 @@ void PokemonActivity::buildRows() {
                    : index == 6 ? tr(STR_POKEMON_TRAINER_CARD)
                                 : tr(STR_POKEMON_SETTINGS));
         break;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::Trade:
+        row(local, index == 0 ? tr(STR_POKEMON_TRADE) : tr(STR_POKEMON_TRADE_DECLINE));
+        break;
+      case Screen::Extras:
+        row(local, extrasFeatureLabel(index), extrasFeatureValue(index));
+        break;
+      case Screen::Quests: {
+        char label[64];
+        questRowLabel(index, label, sizeof(label));
+        row(local, label);
+        break;
+      }
+      case Screen::Tower: {
+        char label[64];
+        towerRowLabel(index, label, sizeof(label));
+        row(local, label);
+        break;
+      }
+#endif
       case Screen::Settings:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+        if (index == SETTINGS_EXTRAS_ROW) {
+          row(local, tr(STR_POKEMON_EXTRAS));
+          break;
+        }
+#endif
         if (index < SETTINGS_TOGGLE_COUNT) {
           row(local, settingsToggleLabel(index),
               settingsToggleValue(index) != 0 ? tr(STR_POKEMON_ON) : tr(STR_POKEMON_OFF));
@@ -3723,9 +4643,9 @@ void PokemonActivity::buildRows() {
         break;
       }
       case Screen::Actions: {
-        const auto actions = pokemon::collectionActions(actionSource_ == Screen::Party, snapshot_.partyCount, canEvolveFocused());
+        const auto actions = focusedActions();
         if (index >= actions.count) break;
-        const char* label = collectionActionLabel(actions.items[index]);
+        const char* label = actionLabel(actions.items[index]);
         row(local, label);
         break;
       }
@@ -3820,6 +4740,13 @@ void PokemonActivity::buildRows() {
         row(local, label);
         snprintf(values_[local].data(), values_[local].size(), "%s %u", tr(STR_POKEMON_LEVEL),
                  pokemon::levelForXp(record.totalXp));
+#if defined(CROSSINK_POKEMON_EXTRAS)
+        // Play-test backlog: show which boxed Pokemon is in Day Care.
+        if (pokemon::extras::isInDayCare(pokemon::devicePokemonExtrasStore().state(), record.recordId)) {
+          const size_t used = strlen(values_[local].data());
+          snprintf(values_[local].data() + used, values_[local].size() - used, "  -  %s", tr(STR_POKEMON_DAY_CARE_TAG));
+        }
+#endif
         rows_[local].subtitle = values_[local].data();
         break;
       }
@@ -4044,6 +4971,15 @@ void PokemonActivity::buildRows() {
       }
       case Screen::GymList: {
         const auto gymIndex = static_cast<uint8_t>(index + 1);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+        if (gymIndex > pokemon::GYM_COUNT) {  // M5: the Battle Tower row
+          snprintf(values_[local].data(), values_[local].size(), tr(STR_POKEMON_TOWER_PASSES),
+                   static_cast<unsigned>(pokemon::devicePokemonExtrasStore().state().battlePasses));
+          row(local, tr(STR_POKEMON_BATTLE_TOWER));
+          rows_[local].subtitle = values_[local].data();
+          break;
+        }
+#endif
         const pokemon::GymData* gym = pokemon::gymData(gymIndex);
         // The trainer's name is the label on its own; "Elite Four"/"Champion"
         // goes in the subtitle slot (its own line under the name, spanning
@@ -4061,6 +4997,9 @@ void PokemonActivity::buildRows() {
         const pokemon::GymProgress progress = pokemon::gymProgressFor(snapshot_.state.battleProgress, gymIndex);
         if (progress == pokemon::GymProgress::Defeated) {
           rows_[local].value = tr(STR_POKEMON_GYM_DEFEATED);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+          if (postGameShown()) rematchRow(local, gymIndex);
+#endif
         } else if (progress == pokemon::GymProgress::Locked) {
           rows_[local].value = tr(STR_POKEMON_GYM_LOCKED);
         }
@@ -4142,6 +5081,29 @@ void PokemonActivity::buildUi(UiApp::ScreenType& screen) {
   if (isListScreen()) buildList(screen);
 }
 
+void PokemonActivity::renderWildPokemon(const int contentTop, const uint16_t speciesId, const uint8_t level,
+                                        const pokemon::Gender gender, const bool shiny) {
+  char line[96];
+  pokemon::drawPokemonSpeciesArt(renderer, speciesId, true,
+                                 Rect{(renderer.getScreenWidth() - 120) / 2, contentTop + 8, 120, 90});
+  snprintf(line, sizeof(line), tr(STR_POKEMON_WILD_APPEARED), speciesName(speciesId));
+  centered(renderer, UI_12_FONT_ID, contentTop + 112, line, EpdFontFamily::BOLD);
+  snprintf(line, sizeof(line), "%s %u    %s%s", tr(STR_POKEMON_LEVEL), level, genderText(gender), shiny ? " ★" : "");
+  centered(renderer, UI_10_FONT_ID, contentTop + 148, line);
+  // "Caught before" indicator - the real Poké Ball item icon (item id 7,
+  // same sprite the Bag screen already shows for it) below the name/
+  // level/gender text, shown only if this species is already in
+  // caughtSpecies (Pokedex-owned), so the player can tell at a glance
+  // whether this encounter would be a new catch or a duplicate.
+  if (pokemon::isSpeciesMarked(snapshot_.state.caughtSpecies, speciesId)) {
+    constexpr int ballSize = 24;
+    constexpr uint8_t pokeBallItemId = 7;
+    pokemon::drawPokemonBagItemArt(
+        renderer, pokeBallItemId,
+        Rect{(renderer.getScreenWidth() - ballSize) / 2, contentTop + 184, ballSize, ballSize}, false);
+  }
+}
+
 void PokemonActivity::renderFocused() {
   const auto& metrics = UITheme::getInstance().getMetrics();
   if (screen_ == Screen::PokedexDetail) {
@@ -4196,6 +5158,12 @@ void PokemonActivity::renderFocused() {
     return;
   }
   const int contentTop = metrics.topPadding + TouchHeaderBackButton::height(metrics, mappedInput) + 14;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (screen_ == Screen::Message && showingAwards_) {
+    renderAwardsMessage(contentTop);
+    return;
+  }
+#endif
   if (screen_ == Screen::Message && showingReceived_) {
     renderReceivedItems(contentTop);
     return;
@@ -4246,6 +5214,33 @@ void PokemonActivity::renderFocused() {
     centered(renderer, UI_12_FONT_ID, contentTop + 100, tr(STR_POKEMON_BAG_EMPTY), EpdFontFamily::BOLD);
     return;
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (screen_ == Screen::Trade) {
+    renderTradeOffer(contentTop);
+    return;
+  }
+  if (screen_ == Screen::TradeConfirm) {
+    centered(renderer, UI_12_FONT_ID, contentTop + 6, message_, EpdFontFamily::BOLD);
+    return;
+  }
+  if (screen_ == Screen::Safari) {
+    renderSafari(contentTop);
+    return;
+  }
+  if (screen_ == Screen::RematchConfirm || screen_ == Screen::SafariConfirm) {
+    // Two lines: the question, then what it costs and what is left.
+    const char* newline = strchr(message_, '\n');
+    if (newline == nullptr) {
+      centered(renderer, UI_12_FONT_ID, contentTop + 18, message_, EpdFontFamily::BOLD);
+    } else {
+      char first[96];
+      snprintf(first, sizeof(first), "%.*s", static_cast<int>(newline - message_), message_);
+      centered(renderer, UI_12_FONT_ID, contentTop + 6, first, EpdFontFamily::BOLD);
+      centered(renderer, UI_10_FONT_ID, contentTop + 6 + renderer.getLineHeight(UI_12_FONT_ID) + 6, newline + 1);
+    }
+    return;
+  }
+#endif
   if (screen_ == Screen::NicknameQuestion || screen_ == Screen::ResetFirst || screen_ == Screen::ResetFinal ||
       screen_ == Screen::PcReleaseConfirm || screen_ == Screen::EvolveConfirm) {
     const char* prompt = screen_ == Screen::NicknameQuestion || screen_ == Screen::PcReleaseConfirm ||
@@ -4289,7 +5284,15 @@ void PokemonActivity::renderFocused() {
     snprintf(nameLine, sizeof(nameLine), "%s%s", speciesName(record.speciesId), shiny ? " ★" : "");
     renderer.drawText(UI_12_FONT_ID, textX, y, nameLine, true, EpdFontFamily::BOLD);
     y += 25;
-    renderer.drawText(UI_10_FONT_ID, textX, y, record.nickname[0] == '\0' ? "" : record.nickname.data());
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    if (pokemon::extras::isInDayCare(pokemon::devicePokemonExtrasStore().state(), record.recordId)) {
+      char dayCare[64];
+      snprintf(dayCare, sizeof(dayCare), "%s%s%s", record.nickname[0] == '\0' ? "" : record.nickname.data(),
+               record.nickname[0] == '\0' ? "" : "  -  ", tr(STR_POKEMON_IN_DAY_CARE));
+      renderer.drawText(UI_10_FONT_ID, textX, y, dayCare);
+    } else
+#endif
+      renderer.drawText(UI_10_FONT_ID, textX, y, record.nickname[0] == '\0' ? "" : record.nickname.data());
     y += 27;
     char line[96];
     snprintf(line, sizeof(line), "%s %03u    %s %u    %s", tr(STR_POKEMON_NUMBER_SHORT), record.speciesId,
@@ -4461,26 +5464,7 @@ void PokemonActivity::renderFocused() {
   const pokemon::PendingEvent& pending = *active;
   char line[96];
   if (pending.kind == pokemon::PendingEventKind::Encounter) {
-    pokemon::drawPokemonSpeciesArt(renderer, pending.speciesId, true,
-                                   Rect{(renderer.getScreenWidth() - 120) / 2, contentTop + 8, 120, 90});
-    snprintf(line, sizeof(line), tr(STR_POKEMON_WILD_APPEARED), speciesName(pending.speciesId));
-    centered(renderer, UI_12_FONT_ID, contentTop + 112, line, EpdFontFamily::BOLD);
-    snprintf(line, sizeof(line), "%s %u    %s%s", tr(STR_POKEMON_LEVEL), pending.level, genderText(pending.gender),
-             pending.isShiny ? " ★" : "");
-    centered(renderer, UI_10_FONT_ID, contentTop + 148, line);
-    // "Caught before" indicator - the real Poké Ball item icon (item id 7,
-    // same sprite the Bag screen already shows for it) below the name/
-    // level/gender text, shown only if this species is already in
-    // caughtSpecies (Pokedex-owned), so the player can tell at a glance
-    // whether this encounter would be a new catch or a duplicate.
-    if (pokemon::isSpeciesMarked(snapshot_.state.caughtSpecies, pending.speciesId)) {
-      constexpr int ballSize = 24;
-      constexpr uint8_t pokeBallItemId = 7;
-      pokemon::drawPokemonBagItemArt(renderer, pokeBallItemId,
-                                     Rect{(renderer.getScreenWidth() - ballSize) / 2, contentTop + 184, ballSize,
-                                          ballSize},
-                                     false);
-    }
+    renderWildPokemon(contentTop, pending.speciesId, pending.level, pending.gender, pending.isShiny);
   } else if (pending.kind == pokemon::PendingEventKind::Item) {
     pokemon::drawPokemonItemArt(renderer, pending.item, true,
                                 Rect{(renderer.getScreenWidth() - 120) / 2, contentTop + 8, 120, 90}, false);
@@ -4608,7 +5592,31 @@ void PokemonActivity::drawGridButton(const Rect& cell, bool selected, const char
 void PokemonActivity::renderMenuGrid() {
   const int count = logicalCount();
   if (count <= 0) return;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  const int tradeIndex = menuTradeIndex();
+  const int rivalIndex = menuRivalIndex();
+  const int safariIndex = menuSafariIndex();
+#endif
   for (int index = 0; index < count; ++index) {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    if (index == tradeIndex) {
+      drawGridButton(buttonGridCellRect(index), index == selected_, tr(STR_POKEMON_WAITING_TRADE));
+      continue;
+    }
+    if (index == rivalIndex) {
+      drawRivalButton(buttonGridCellRect(index), index == selected_);
+      continue;
+    }
+    if (index == safariIndex) {
+      drawGridButton(buttonGridCellRect(index), index == selected_, tr(STR_POKEMON_SAFARI_ZONE));
+      continue;
+    }
+    if (menuShowsQuests() && index == MENU_QUESTS_INDEX) {
+      drawGridButton(buttonGridCellRect(index), index == selected_,
+                     questReadyMask_ != 0 ? tr(STR_POKEMON_QUESTS_READY) : tr(STR_POKEMON_QUESTS));
+      continue;
+    }
+#endif
     const char* label = index == 0   ? tr(STR_POKEMON_PARTY)
                         : index == 1 ? tr(STR_POKEDEX)
                         : index == 2 ? tr(STR_POKEMON_PC_BOX)
@@ -4680,7 +5688,27 @@ void PokemonActivity::renderMenuPityBars() {
   // buttonGridCellRect() only ever fills MENU_GRID_ROW_HEIGHT - 8 of each
   // row's height (see drawGridButton()) - the true bottom of the last drawn
   // button is 8px higher than a naive rows*MENU_GRID_ROW_HEIGHT would say.
-  const int gridBottom = buttonGridTop() + gridRows * MENU_GRID_ROW_HEIGHT - 8;
+  int gridBottom = buttonGridTop() + gridRows * MENU_GRID_ROW_HEIGHT - 8;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // "Day Care: Eevee Lv 14" right under the grid; the block below then
+  // centres in what is left.
+  if (dayCareLine_[0] != '\0') {
+    centered(renderer, UI_10_FONT_ID, gridBottom + 6, dayCareLine_);
+    gridBottom += renderer.getLineHeight(UI_10_FONT_ID) + 10;
+  }
+  // "Egg: 412 pages to go" and its bar.
+  if (eggLine_[0] != '\0') {
+    centered(renderer, UI_10_FONT_ID, gridBottom + 6, eggLine_);
+    gridBottom += renderer.getLineHeight(UI_10_FONT_ID) + 10;
+    constexpr int eggBarWidth = 180;
+    constexpr int eggBarHeight = 8;
+    const int eggBarX = (renderer.getScreenWidth() - eggBarWidth) / 2;
+    renderer.drawRect(eggBarX, gridBottom, eggBarWidth, eggBarHeight, true);
+    const int filled = (eggBarWidth - 2) * eggPercent_ / 100;
+    if (filled > 0) renderer.fillRect(eggBarX + 1, gridBottom + 1, filled, eggBarHeight - 2, true);
+    gridBottom += eggBarHeight + 10;
+  }
+#endif
 
   constexpr int rowHeight = 18;
   constexpr int barHeight = 8;
@@ -4765,7 +5793,16 @@ int PokemonActivity::trainerCardCells(pokemon::PokemonUiRect* cells, const int c
   int viewableBottom = 0;
   int viewableLeft = 0;
   renderer.getOrientedViewableTRBL(&viewableTop, &viewableRight, &viewableBottom, &viewableLeft);
-  const int gridTop = subtitleY + renderer.getLineHeight(UI_10_FONT_ID) + 20;
+  int gridTop = subtitleY + renderer.getLineHeight(UI_10_FONT_ID) + 20;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Room for the Trainer Card's streak line (renderTrainerCard()).
+  if (!hallOfFame && streakLine_[0] != '\0') gridTop += renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  if (!hallOfFame && ribbonLine_[0] != '\0') gridTop += renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  if (!hallOfFame && postGameLine_[0] != '\0') gridTop += renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  if (!hallOfFame) {
+    if (const Rect awards = trainerCardAwardsRect(); awards.height > 0) gridTop = awards.y + awards.height + 8;
+  }
+#endif
   const int gridBottom = renderer.getScreenHeight() - metrics.buttonHintsHeight - viewableBottom - 8;
   constexpr int HALL_OF_FAME_TILE_HEIGHT = 150;  // room for a 90px sprite plus two lines of text, unlike a bare icon
   return hallOfFame ? pokemon::pokemonTrainerCardGrid(cells, capacity, renderer.getScreenWidth(), gridTop, gridBottom,
@@ -4803,6 +5840,19 @@ void PokemonActivity::renderTrainerCard(const int contentTop) {
   }
   const int pokedexY = contentTop + renderer.getLineHeight(UI_12_FONT_ID) + 8;
   centered(renderer, UI_10_FONT_ID, pokedexY, line);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  int extrasLineY = pokedexY + renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  if (streakLine_[0] != '\0') {
+    centered(renderer, UI_10_FONT_ID, extrasLineY, streakLine_);
+    extrasLineY += renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  }
+  if (ribbonLine_[0] != '\0') {
+    centered(renderer, UI_10_FONT_ID, extrasLineY, ribbonLine_);
+    extrasLineY += renderer.getLineHeight(UI_10_FONT_ID) + 4;
+  }
+  if (postGameLine_[0] != '\0') centered(renderer, UI_10_FONT_ID, extrasLineY, postGameLine_);
+  renderTrainerCardAwards();
+#endif
 
   pokemon::PokemonUiRect cells[pokemon::GYM_COUNT]{};
   const int cellCount = trainerCardCells(cells, pokemon::GYM_COUNT, /*hallOfFame=*/false);
@@ -5115,9 +6165,7 @@ void PokemonActivity::renderChoiceButtons() {
   const pokemon::BattleRecordEntry slotMoves = (slotScreen || movesetPick) && focusedRecord_.recordId != 0
                                                    ? service_.peekBattleMoves(focusedRecord_)
                                                    : pokemon::BattleRecordEntry{};
-  const auto actions = screen_ == Screen::Actions ? pokemon::collectionActions(actionSource_ == Screen::Party,
-                                                                               snapshot_.partyCount, canEvolveFocused())
-                                                  : pokemon::CollectionActionSet{};
+  const auto actions = screen_ == Screen::Actions ? focusedActions() : pokemon::CollectionActionSet{};
 
   const size_t learnable =
       movesetPick ? learnableMoveCount(focusedRecord_.speciesId, pokemon::levelForXp(focusedRecord_.totalXp), slotMoves)
@@ -5194,9 +6242,43 @@ void PokemonActivity::renderChoiceButtons() {
       case Screen::ResetFinal:
       case Screen::PcReleaseConfirm:
       case Screen::EvolveConfirm:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::RematchConfirm:
+      case Screen::TradeConfirm:
+      case Screen::SafariConfirm:
+#endif
         label = index == 0 ? tr(STR_YES) : tr(STR_NO);
         break;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+      case Screen::Trade:
+        label = index == 0 ? tr(STR_POKEMON_TRADE) : tr(STR_POKEMON_TRADE_DECLINE);
+        break;
+      case Screen::Extras:
+        snprintf(combined, sizeof(combined), "%s: %s", extrasFeatureLabel(index), extrasFeatureValue(index));
+        label = combined;
+        break;
+      case Screen::Quests:
+        questRowLabel(index, combined, sizeof(combined));
+        label = combined;
+        break;
+      case Screen::Tower:
+        towerRowLabel(index, combined, sizeof(combined));
+        label = combined;
+        break;
+      case Screen::Safari:
+        label = index == 0   ? tr(STR_POKEMON_SAFARI_BALL)
+                : index == 1 ? tr(STR_POKEMON_SAFARI_BAIT)
+                : index == 2 ? tr(STR_POKEMON_SAFARI_ROCK)
+                             : tr(STR_POKEMON_SAFARI_LEAVE);
+        break;
+#endif
       case Screen::Settings:
+#if defined(CROSSINK_POKEMON_EXTRAS)
+        if (index == SETTINGS_EXTRAS_ROW) {
+          label = tr(STR_POKEMON_EXTRAS);
+          break;
+        }
+#endif
         if (index < SETTINGS_TOGGLE_COUNT) {
           snprintf(combined, sizeof(combined), "%s: %s", settingsToggleLabel(index),
                    settingsToggleValue(index) != 0 ? tr(STR_POKEMON_ON) : tr(STR_POKEMON_OFF));
@@ -5206,7 +6288,7 @@ void PokemonActivity::renderChoiceButtons() {
         }
         break;
       case Screen::Actions:
-        label = index < actions.count ? collectionActionLabel(actions.items[index]) : "";
+        label = index < actions.count ? actionLabel(actions.items[index]) : "";
         break;
       case Screen::TmReplaceSlot:
       case Screen::PpUpSlot:
@@ -5603,6 +6685,7 @@ void PokemonActivity::renderRowArt() {
                rowY + pokemon::pokemonCenteredOffset(rowHeight_, itemSize), itemSize, itemSize});
     } else if (screen_ == Screen::GymList) {
       const auto gymIndex = static_cast<uint8_t>(start + local + 1);
+      if (gymIndex > pokemon::GYM_COUNT) continue;  // M5: the Battle Tower row has no art
       constexpr int trainerSize = 32;
       pokemon::drawPokemonTrainerArt(
           renderer, gymIndex,
@@ -5964,7 +7047,7 @@ void PokemonActivity::renderHeaderAndHints() {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     return;
   }
-  char pcTitleBuffer[32];
+  char titleBuffer[32];
   const char* title = tr(STR_POKEMON);
   if (screen_ == Screen::Party || screen_ == Screen::Move || screen_ == Screen::ItemTarget)
     title = tr(STR_POKEMON_PARTY);
@@ -5973,9 +7056,9 @@ void PokemonActivity::renderHeaderAndHints() {
     // the party, so the remainder is exactly what's actually sitting in the
     // Box - the same count the resolveEncounter() capacity gate checks.
     const uint32_t boxCount = snapshot_.ownedCount - snapshot_.partyCount;
-    snprintf(pcTitleBuffer, sizeof(pcTitleBuffer), tr(STR_POKEMON_PC_BOX_WITH_COUNT), boxCount,
+    snprintf(titleBuffer, sizeof(titleBuffer), tr(STR_POKEMON_PC_BOX_WITH_COUNT), boxCount,
              pokemon::PC_BOX_MAX_RECORDS);
-    title = pcTitleBuffer;
+    title = titleBuffer;
   }
   else if (screen_ == Screen::Bag)
     title = tr(STR_POKEMON_BAG);
@@ -6006,6 +7089,30 @@ void PokemonActivity::renderHeaderAndHints() {
     title = tr(STR_POKEMON_HALL_OF_FAME);
   else if (screen_ == Screen::Settings || screen_ == Screen::ResetFirst || screen_ == Screen::ResetFinal)
     title = tr(STR_POKEMON_SETTINGS);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  else if (screen_ == Screen::Extras) {
+    title = tr(STR_POKEMON_EXTRAS);
+    // More switches than fit: say which page this is, or the rest look missing.
+    const int count = logicalCount();
+    const int pageSize = choicePageSize();
+    if (pageSize < count) {
+      snprintf(titleBuffer, sizeof(titleBuffer), "%s %d/%d", title, choicePageStart() / pageSize + 1,
+               (count + pageSize - 1) / pageSize);
+      title = titleBuffer;
+    }
+  } else if (screen_ == Screen::Awards) {
+    title = awardsTitle(titleBuffer, sizeof(titleBuffer));
+  } else if (screen_ == Screen::Quests)
+    title = tr(STR_POKEMON_QUESTS);
+  else if (screen_ == Screen::Tower)
+    title = tr(STR_POKEMON_BATTLE_TOWER);
+  else if (screen_ == Screen::Safari || screen_ == Screen::SafariConfirm)
+    title = tr(STR_POKEMON_SAFARI_ZONE);
+  else if (screen_ == Screen::RematchConfirm)
+    title = tr(STR_POKEMON_GYM_BATTLE);
+  else if (screen_ == Screen::Trade || screen_ == Screen::TradeConfirm)
+    title = tr(STR_POKEMON_TRADE);
+#endif
   else if (screen_ == Screen::PcReleaseConfirm)
     title = tr(STR_POKEMON_PC_BOX);
   else if (screen_ == Screen::EvolveConfirm)

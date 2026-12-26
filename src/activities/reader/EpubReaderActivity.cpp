@@ -88,6 +88,10 @@
 #if defined(CROSSINK_ENABLE_POKEMON)
 #include "pokemon/PokemonService.h"
 #endif
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+#include "activities/pokemon/PokemonBookOpen.h"
+#include "pokemon/PokemonExtrasHooks.h"
+#endif
 #include "sync/BookSyncFile.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookMoveUtils.h"
@@ -1646,6 +1650,9 @@ void EpubReaderActivity::onInputLockChanged(const bool locked) {
     // reader may prepare the frame main.cpp will paint the lock badge onto.
     if (activityManager.isCurrentActivity(this)) restoreStalePageBufferForInputLock();
   } else {
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    if (gameCoversReader) return;  // time under the game is not reading
+#endif
     resumeReadingPaceTimer("quick_lock");
   }
 }
@@ -3052,14 +3059,33 @@ void EpubReaderActivity::applyKeptPosition(const KeptPosition::Offer& offer) {
   const int pageCount = std::max(position.totalPages, position.pageNumber + 1);
   const std::optional<uint32_t> visibleTextOffset =
       position.hasVisibleTextOffset ? std::optional<uint32_t>(position.visibleTextOffset) : std::nullopt;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  // Kindle credit: this reader's position before the sync moves it.
+  const float extrasLocalFraction =
+      section ? getCurrentBookProgressPercent() / 100.0f
+      : cachedChapterTotalPageCount > 0
+          ? epub->calculateProgress(cachedSpineIndex, static_cast<float>(cachedChapterPageNumber) /
+                                                          static_cast<float>(cachedChapterTotalPageCount))
+          : 0.0f;
+#endif
   section.reset();
-  if (EpubReaderUtils::saveProgress(*epub, position.spineIndex, position.pageNumber, pageCount, visibleTextOffset)) {
+  const bool keptSaved =
+      EpubReaderUtils::saveProgress(*epub, position.spineIndex, position.pageNumber, pageCount, visibleTextOffset);
+  if (keptSaved) {
     RecentBookProgress::saveCachedEpubPercent(*epub, position.spineIndex, position.pageNumber, pageCount);
   } else {
     LOG_ERR("ERS", "Cannot save kept position; the reader saves it on the next page turn");
   }
   KeptPosition::resolve(epub->getPath(), offer, false);
   LOG_INF("ERS", "Applied kept position: spine=%d page=%d/%d", position.spineIndex, position.pageNumber, pageCount);
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (keptSaved) {
+    pokemon::extrasOnRemoteProgressApplied(
+        epub->getPath(), epub->getCachePath(), extrasLocalFraction,
+        epub->calculateProgress(position.spineIndex, static_cast<float>(position.pageNumber) / pageCount),
+        pokemon::extrasEpubBookPages(*epub, position.spineIndex, pageCount));
+  }
+#endif
 
   // Reopen at the new position exactly as onEnter() resumes saved progress,
   // which is what Sync Book's apply-and-reopen does.
@@ -4642,8 +4668,39 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuAction action, const 
     case EpubReaderMenuAction::ROTATE_SCREEN:
     case EpubReaderMenuAction::READER_OPTIONS:
       break;
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+    case EpubReaderMenuAction::OPEN_POKEMON:
+      openPokemonOverBook();
+      break;
+#endif
   }
 }
+
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+void EpubReaderActivity::openPokemonOverBook() {
+  // Reading time up to here is the book's; time in the game is nobody's.
+  automaticPageTurnActive = false;
+  pauseReadingPaceTimer("pokemon");
+  if (!saveReadingProgress()) LOG_ERR("ERS", "Failed to save reader progress before opening Pokemon");
+  auto game = pokemon::openGameOverBook(renderer, mappedInput);
+  if (!game) {
+    // Put the page back under the message: the menu's pixels are still up.
+    requestUpdateAndWait();
+    drawToast(renderer, tr(STR_POKEMON_LOW_MEMORY));
+    delay(1500);
+    resumeReadingPaceTimer("pokemon_low_memory");
+    requestUpdate();
+    return;
+  }
+  gameCoversReader = true;
+  startActivityForResult(std::move(game), [this](const ActivityResult&) {
+    gameCoversReader = false;
+    pokemon::returnToBookFromGame(renderer, mappedInput);
+    resumeReadingPaceTimer("pokemon_return");
+    requestUpdate();
+  });
+}
+#endif
 
 std::unique_ptr<Activity> EpubReaderActivity::createFrontlightReadingStatsActivity() {
   if (!statsTrackingActive) return {};
@@ -5957,6 +6014,9 @@ void EpubReaderActivity::setBookCompleted(bool isCompleted) {
     }
     globalStats.save();
   }
+#if defined(CROSSINK_ENABLE_POKEMON) && defined(CROSSINK_POKEMON_EXTRAS)
+  if (isCompleted) pokemon::extrasOnBookCompleted(epub->getPath(), epub->getCachePath());  // book boss
+#endif
 }
 
 void EpubReaderActivity::showCompletedFeedback(bool isCompleted) {
@@ -6331,6 +6391,10 @@ void EpubReaderActivity::pageTurn(bool isForwardTurn, const char* source) {
     pokemonService.setBookProgressPercent(
         static_cast<uint8_t>(clampPercent(static_cast<int>(getCurrentBookProgressPercent() + 0.5f))));
     pokemonService.onSuccessfulPageTurn(millis());
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    if (isForwardTurn) pokemonService.countExtrasEggPage();  // egg pages, RAM only
+    pokemon::extrasNoteOpenBook(epub->getPath(), getCurrentBookProgressPercent() / 100.0f);  // Kindle mark, RAM only
+#endif
   }
 #endif
   lastPageTurnTime = millis();

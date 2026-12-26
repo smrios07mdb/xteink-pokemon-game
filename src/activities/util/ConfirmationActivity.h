@@ -14,6 +14,7 @@ class ConfirmationActivity : public Activity {
   std::string customCancelLabel, customConfirmLabel;
   bool ignoreConfirmRelease = false;
   bool overrideDisabledReaderTouchscreen = false;
+  bool cancelIsPrimary = false;
   StrId cancelLabel = StrId::STR_CANCEL;
   StrId confirmLabel = StrId::STR_CONFIRM;
 
@@ -32,6 +33,9 @@ class ConfirmationActivity : public Activity {
     customCancelLabel = cancel;
     customConfirmLabel = confirm;
   }
+
+  // Draws Cancel, not Confirm, as the filled button. Call before the activity starts.
+  void setCancelAsPrimary() { cancelIsPrimary = true; }
 
   void onEnter() override;
   void onExit() override;

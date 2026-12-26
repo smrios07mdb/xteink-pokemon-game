@@ -27,13 +27,13 @@ class PokemonMovesetStore {
   // Reads whichever of the two files is newest. Called automatically by every
   // other method on first use (idempotent).
   void load() const;
-  // False while the files on the card could not be read (load() retries on every
-  // call): an entry that is not found then may still exist.
-  bool isReadable() const {
+  const MovesetEntry* findEntry(uint32_t recordId) const;
+  // False when the files could not be read just now: findEntry() then finds
+  // nothing, which must not be taken for "no entry".
+  bool isLoaded() const {
     if (!loaded_) load();
     return loaded_;
   }
-  const MovesetEntry* findEntry(uint32_t recordId) const;
   // Inserts/replaces an entry and rewrites the whole (inactive) file, then
   // flips the active pointer only after a read-back verifies it. False for a
   // validation failure, a full store, or a write failure - the in-memory

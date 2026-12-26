@@ -11,6 +11,19 @@
 #include "PokemonIvEvStore.h"
 #include "PokemonMovesetStore.h"
 #include "PokemonStore.h"
+#if defined(CROSSINK_POKEMON_EXTRAS)
+#include <PokemonExtrasAwards.h>
+#include <PokemonExtrasBoss.h>
+#include <PokemonExtrasEggs.h>
+#include <PokemonExtrasKindle.h>
+#include <PokemonExtrasPostGame.h>
+#include <PokemonExtrasRival.h>
+#include <PokemonExtrasQuests.h>
+#include <PokemonExtrasRules.h>
+#include <PokemonExtrasSafari.h>
+#include <PokemonExtrasTrade.h>
+#include <PokemonExtrasWaiting.h>
+#endif
 
 namespace pokemon {
 
@@ -88,6 +101,9 @@ struct PokemonDashboardSnapshot {
   PokemonRecord leader{};
   PendingEvent pending{};
   DashboardNotice notice = DashboardNotice::None;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  extras::WaitingSet waiting = 0;  // the word next to the "!"
+#endif
 };
 
 class PokemonService {
@@ -389,6 +405,151 @@ class PokemonService {
   // rather than needing a separate "has one" query.
   HallOfFameState peekHallOfFame() const;
 
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Extras M2 (docs/extras/M2-HOOKS.md), defined in PokemonServiceExtras.cpp.
+  // Day Care state lives in the extras file only; none of these three writes
+  // the main save.
+  //
+  // PC Box > a Pokemon > Send to Day Care. `result` says what happened; the
+  // status is StorageError only when the extras file could not be written.
+  // A slot left holding a record that no longer exists, or one that is back
+  // in the Party, is emptied first.
+  ServiceStatus sendToDayCare(uint32_t recordId, extras::DayCareSendResult& result);
+  // Empties the Day Care slot (NotApplicable when it is already empty).
+  ServiceStatus takeFromDayCare();
+  // Read-only: the Pokemon in Day Care. False when the slot is empty or its
+  // record cannot be read.
+  bool readDayCareRecord(PokemonRecord& output);
+
+  // Extras M3 (docs/extras/M3-HOOKS.md), also in PokemonServiceExtras.cpp.
+  //
+  // Pokemon menu open: hatches a ready egg. Appends it like a catch (SAVE-SAFETY
+  // R3) in three commits: extras (intent), main save, extras (done); a crash in
+  // between is settled on the next extras use, never two records from one egg.
+  // NotApplicable: no egg ready (or Eggs off). BoxFull: Party and PC Box full,
+  // the egg waits. Ok: `recordId`/`speciesId` are the new Pokemon.
+  ServiceStatus hatchReadyEgg(uint32_t& recordId, uint16_t& speciesId);
+  // A forward page turn in the reader. RAM only: counted toward the egg at the
+  // next reading-credit checkpoint, never one SD write per page.
+  void countExtrasEggPage();
+  // Pokemon menu / Quests screen open: chooses or rotates the day's quests
+  // (a new day may have begun) and grants the ready rewards of an expired set.
+  ServiceStatus refreshDailyQuests();
+  // Quests screen > Claim: every ready reward. Extras first, then the bag; a
+  // failed bag write puts the rewards back. NotApplicable: nothing ready.
+  ServiceStatus claimQuestRewards(extras::QuestRewards& granted);
+  // A wild battle won (fainted or caught). Road trainers and gyms are counted
+  // inside resolveTrainer() / markGymDefeated().
+  void noteWildBattleWon();
+
+  // Extras M4 (docs/extras/M4-HOOKS.md), also in PokemonServiceExtras.cpp.
+  // Called through src/pokemon/PokemonExtrasHooks, never from a reader directly.
+  //
+  // The open book's id (extrasBookHash()) and position, RAM only; hash 0 = no
+  // book open. At each credit checkpoint, with Kindle credit on, it keeps the
+  // book's high-water mark current so a later sync never credits pages read
+  // here (feature 5). Cleared by beginReadingSession() and flushOnExit().
+  void setExtrasOpenBook(uint32_t bookHash, uint16_t permille);
+  // A synced position was applied (feature 5): extras first (the mark), then
+  // the minutes through creditMinutes() in chunks, XP only once the queue is
+  // full, then egg pages and the "Read on another device" notice. Never
+  // touches the firmware's reading stats (R4). Returns the minutes credited.
+  uint16_t creditRemoteReading(const extras::KindleSync& sync);
+  // A book went from not-completed to completed (feature 3 and the Safari
+  // Zone). Counts it once ever for each, in one extras commit; a qualifying
+  // book holds a boss, delivered right away when the queue has room, and may
+  // give a Safari ticket. Extras-only until delivery. The result is Book boss's.
+  extras::BookFinishResult onExtrasBookFinished(const extras::BookFinish& book);
+  // Queues the held boss as an ordinary wild Encounter with its ball reward:
+  // extras first (boss taken), then the main save; a failed main commit holds
+  // it again. False when nothing was queued (none held, Book boss off, no
+  // queue room, no save).
+  bool deliverHeldExtrasBoss();
+  // Pokemon menu visit, shown once each. The boss message is RAM only (set by
+  // onExtrasBookFinished() on BossHeld); the Kindle minutes live in extras.
+  bool takeExtrasBossNotice();
+  uint16_t takeExtrasKindleNotice();
+
+  // Extras M5 (docs/extras/M5-HOOKS.md), also in PokemonServiceExtras.cpp.
+  // battleProgress is only read: a rematch never marks a gym, a badge or the
+  // Hall of Fame. Passes accrue in applyExtrasAfterCredit().
+  //
+  // Gym list > a beaten gym: spends a Battle Pass and saves extras BEFORE the
+  // battle (a crash or a forfeit loses the pass, never gives a free fight).
+  // NotApplicable: post-game off/locked, gym not beaten, or no pass.
+  ServiceStatus beginExtrasRematch(uint8_t gymIndex);
+  // A rematch won: the per-gym counter (extras only) and the daily quest
+  // trainer win. XP came through the battle flow already. Best effort.
+  void noteExtrasRematchWin(uint8_t gymIndex);
+  // Battle Tower > Start run: spends a pass, new run seed, saves extras.
+  ServiceStatus beginExtrasTowerRun();
+  // A tower battle won: extras first (wins, best streak), then on every 5th
+  // win one trainer item into the bag (main commit), then the party is
+  // healed for the next battle. `rewardItemId` 0 = none. A crash between
+  // the two commits loses the item, never doubles it (R6).
+  ServiceStatus noteExtrasTowerWin(extras::TowerWin& win, uint8_t& rewardItemId);
+  // A tower loss or Leave: the run ends (best streak kept). `wins` is the
+  // run's win count before it ended.
+  ServiceStatus endExtrasTowerRun(uint16_t& wins);
+
+  // Extras rival (docs/extras/features/12-rival.md), also in
+  // PokemonServiceExtras.cpp. The point he waits at, or 0; memory only. Always
+  // 0 when the extras file cannot be written, since a win could not be kept.
+  uint8_t extrasRivalPoint(const PokemonState& mainState) const;
+  // A rival battle won: extras first (the point), then `xp` to `recordId` and
+  // one trainer item, so a crash loses the reward, never doubles it (R6).
+  // Badges, the Hall of Fame and the event queue are not touched.
+  // NotApplicable: he does not wait at `point`. `rewardItemId` 0 = none.
+  ServiceStatus noteExtrasRivalWin(uint8_t point, uint32_t recordId, uint32_t xp, uint8_t rewardLevel,
+                                   uint8_t& rewardItemId);
+
+  // Extras awards (docs/extras/features/15-awards.md), also in
+  // PokemonServiceExtras.cpp. A book was marked finished: records any book
+  // award, so Home can say so. Extras only.
+  void noteExtrasBookAwards();
+  // The Pokemon screen opened (or the Awards screen): records every award met
+  // and hands over the rewards, extras first, then the bag. True when there is
+  // something to tell; delivery.listed names it. The items are not added to the
+  // "items received" list: the awards message names them.
+  bool takeExtrasAwards(extras::AwardDelivery& delivery);
+  // What the Trainer Card and the Awards screen show; memory only.
+  uint16_t extrasEarnedAwards(const PokemonState& mainState, uint32_t booksRead) const;
+
+  // Extras traders (docs/extras/features/13-traders.md), also in
+  // PokemonServiceExtras.cpp. The one extra that may replace a Pokemon
+  // (SAVE-SAFETY R3, R7).
+  //
+  // Menu and Trade screen: the offer waiting for an answer. An offer whose
+  // Pokemon no longer fits is dropped here. NotApplicable: none.
+  ServiceStatus loadExtrasTrade(extras::TradeOffer& offer);
+  // The player said Trade, then Yes to `shown`. Checks the Pokemon again, then
+  // extras (intent), one main-save Replace under the same record id, fresh
+  // moves, battle state and hidden stats, extras (done). A crash in between is
+  // settled the next time the save is opened. NotApplicable: the offer is no
+  // longer what was shown; nothing in the main save changed.
+  ServiceStatus acceptExtrasTrade(const extras::TradeOffer& shown);
+  // "No thanks": extras only.
+  ServiceStatus declineExtrasTrade();
+
+  // Extras Safari Zone (docs/extras/features/14-safari-zone.md), also in
+  // PokemonServiceExtras.cpp. Every step is saved, so an open visit survives
+  // sleep and restart; drawing it reads devicePokemonExtrasStore().state().
+  //
+  // Whether the menu offers it. Memory only.
+  bool extrasSafariShown() const;
+  // Spends a ticket and opens the visit. BoxFull: no room for a catch, nothing
+  // spent. NotApplicable: switched off, no ticket, or a visit already open.
+  ServiceStatus beginExtrasSafari();
+  // One Ball, Bait or Rock. BoxFull (Ball only): nothing spent. On a catch the
+  // Pokemon joins the Party or Box like any catch and `recordId` is its id.
+  ServiceStatus playExtrasSafari(extras::SafariAction action, extras::SafariTurn& turn, uint32_t& recordId);
+  // Leave: the rest of the visit is gone.
+  ServiceStatus leaveExtrasSafari();
+  // Settles a Safari catch cut off between its commits. Call when the Pokemon
+  // screen opens, before anything else can append a record.
+  void settleExtrasSafariCatch();
+#endif
+
  private:
   ServiceStatus prepareStore();
   ServiceStatus loadReadyState(PokemonState& output);
@@ -459,6 +620,53 @@ class PokemonService {
   IvEvEntry* findPendingIvEvRoll(uint32_t recordId);
   void cachePendingIvEvRoll(const IvEvEntry& entry);
   void clearPendingIvEvRoll(uint32_t recordId);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // creditMinutes()'s extras tail: streak bonus XP, the streak milestone
+  // encounter and Day Care XP (M2); egg pages, the egg find and the daily
+  // quests (M3). Best effort (SAVE-SAFETY R5): it reports
+  // nothing back and never changes what creditMinutes() returns.
+  void applyExtrasAfterCredit(uint16_t minutes, uint8_t bookProgressPercent, uint32_t lifetimeMinutesBefore,
+                              uint8_t leaderLevelBefore);
+  // After a boxed Pokemon went to the Party or was released.
+  void clearDayCareIfHolds(uint32_t recordId);
+  // M3: settles a hatch cut off between its commits (docs/extras/M3-HOOKS.md
+  // section 1). Runs first in every extras entry point while one is pending.
+  void settleExtrasPendingHatch();
+  // Traders: reads the open offer without changing anything. NotApplicable:
+  // none, or its Pokemon no longer fits. StorageError: could not tell.
+  ServiceStatus peekExtrasTrade(const PokemonState& mainState, extras::TradeOffer& offer);
+  // Finishes or clears a trade cut off between its writes. Runs whenever the
+  // save is opened or used; one memory check when nothing is pending.
+  void settleExtrasPendingTrade();
+  // No old moves, battle state or hidden stats under a traded record id.
+  bool resetTradedSideData(uint32_t recordId);
+  // M3 quest events (section 5): load extras, apply, commit if changed. Best
+  // effort: a failure never blocks the battle or catch that triggered it.
+  void applyExtrasQuestEvent(uint8_t (*event)(extras::ExtrasState&, bool), bool argument);
+  // Commits `after`; then, when `items` holds any, puts them in the bag. A
+  // failed bag write commits `before` again (loss over duplication, R6).
+  bool commitExtrasWithQuestItems(const extras::ExtrasState& before, const extras::ExtrasState& after,
+                                  const extras::QuestRewards& items);
+  // Forward page turns since the last credit that reached the extras file.
+  uint32_t extrasEggPagesPending_ = 0;
+  // Set while applyExtrasAfterCredit() runs: its own XP grants must not write
+  // extras behind its back (it counts the lead's level-up itself).
+  bool extrasCreditActive_ = false;
+  // M4: the open book (setExtrasOpenBook()) and the boss message, RAM only.
+  uint32_t extrasOpenBookHash_ = 0;
+  uint16_t extrasOpenBookPermille_ = 0;
+  bool extrasBossNoticePending_ = false;
+  // M5: full HP/PP/status for every party member with a battle entry
+  // (Battle Tower, between battles). Battle store only, best effort.
+  void healExtrasTowerParty();
+  // Room for one more Pokemon, in the Party or the Box: resolveEncounter()'s rule.
+  bool hasRoomForCatch(const PokemonState& state) const;
+  // Battle, moveset and IV entries left under a record id that is used again.
+  void dropStaleEntries(uint32_t recordId);
+  uint8_t leaderLevel(const PokemonState& state) const;
+  // One road-trainer item into the bag (its own main commit); 0 = none.
+  uint8_t grantExtrasTrainerItem(uint8_t trainerLevel);
+#endif
 
   PokemonStore& store_;
   PokemonBattleStore& battleStore_;

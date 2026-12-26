@@ -10,6 +10,10 @@
 #include <limits>
 
 #include "PokemonSaveTransfer.h"
+#if defined(CROSSINK_POKEMON_EXTRAS)
+#include "PokemonExtrasHealth.h"
+#include "PokemonExtrasStore.h"
+#endif
 
 #if !defined(POKEMON_SERVICE_HOST_TEST)
 #include <Arduino.h>
@@ -33,10 +37,17 @@ uint32_t deviceRandomBelow(void*, const uint32_t upperExclusive) {
 }  // namespace
 
 ServiceStatus PokemonService::prepareStore() {
-  if (store_.isReady()) return store_.recordCount() == 0 ? ServiceStatus::Empty : ServiceStatus::Ok;
+  const auto readyStatus = [this] {
+    if (store_.recordCount() == 0) return ServiceStatus::Empty;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    settleExtrasPendingTrade();  // before anything reads or changes the traded record
+#endif
+    return ServiceStatus::Ok;
+  };
+  if (store_.isReady()) return readyStatus();
   switch (store_.begin()) {
     case StoreBeginResult::Ready:
-      return store_.recordCount() == 0 ? ServiceStatus::Empty : ServiceStatus::Ok;
+      return readyStatus();
     case StoreBeginResult::Empty:
       return ServiceStatus::Empty;
     case StoreBeginResult::Corrupt:
@@ -260,6 +271,9 @@ ServiceStatus PokemonService::withdrawPokemon(const uint32_t recordId) {
     LOG_ERR("PokemonService", "Failed to withdraw Pokemon");
     return ServiceStatus::StorageError;
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  clearDayCareIfHolds(recordId);  // main save first, then extras (SAVE-SAFETY R6)
+#endif
   return ServiceStatus::Ok;
 }
 
@@ -283,6 +297,9 @@ ServiceStatus PokemonService::releasePokemon(const uint32_t recordId) {
   battleStore_.removeEntry(recordId);
   movesetStore_.removeEntry(recordId);
   ivEvStore_.removeEntry(recordId);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  clearDayCareIfHolds(recordId);
+#endif
   return ServiceStatus::Ok;
 }
 
@@ -299,6 +316,17 @@ ServiceStatus PokemonService::loadDashboardSnapshot(PokemonDashboardSnapshot& ou
   const PendingEvent* pending = pendingEventFront(state);
   output.pending = pending == nullptr ? PendingEvent{} : *pending;
   output.notice = state.dashboardNotice;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Read from both files; DashboardNotice is never set for the extras ones (SAVE-SAFETY R2).
+  output.waiting = static_cast<extras::WaitingSet>(extras::waitingInSave(state) |
+                                                   extras::waitingInExtras(devicePokemonExtrasStore().state()));
+  extras::TradeOffer trade{};
+  if (peekExtrasTrade(state, trade) == ServiceStatus::Ok) output.waiting |= extras::waitingBit(extras::Waiting::Trade);
+  if (extrasRivalPoint(state) != 0) output.waiting |= extras::waitingBit(extras::Waiting::Rival);
+  // From memory and the save: Home reads no reading stats for this.
+  PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
+  if (!extrasStore.readOnly()) output.waiting |= extras::waitingForAwards(extrasStore.state(), state);
+#endif
   return ServiceStatus::Ok;
 }
 
@@ -340,11 +368,20 @@ ServiceStatus PokemonService::resolveEncounter(const EncounterChoice choice, uin
     // has the full reasoning).
     mutation.requestedRecordId = store_.nextRecordId();
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  const uint16_t caughtSpeciesBefore = countMarkedSpecies(state.caughtSpecies);
+#endif
   if (!pokemon::resolveEncounter(state, leader, choice, "", mutation)) return ServiceStatus::NotApplicable;
   if (!store_.commit(state, mutation)) {
     LOG_ERR("PokemonService", "Failed to resolve encounter");
     return ServiceStatus::StorageError;
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Daily quests, after the main commit (SAVE-SAFETY R6), best effort (R5).
+  if (mutation.kind == RecordMutationKind::Append) {
+    applyExtrasQuestEvent(extras::recordQuestCatch, countMarkedSpecies(state.caughtSpecies) > caughtSpeciesBefore);
+  }
+#endif
   if (mutation.kind == RecordMutationKind::Append) {
     caughtRecordId = mutation.record.recordId;
     // A released record's ids can be handed out again; if its best-effort side-store cleanup ever failed, drop the
@@ -430,6 +467,9 @@ ServiceStatus PokemonService::resolveTrainer(const bool won, uint8_t& rewardItem
     rewardItemId = 0;
     return ServiceStatus::StorageError;
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (won) applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
+#endif
   return ServiceStatus::Ok;
 }
 
@@ -1033,6 +1073,9 @@ ServiceStatus PokemonService::markGymDefeated(const uint8_t gymIndex) {
     LOG_ERR("PokemonService", "Failed to record gym victory");
     return ServiceStatus::StorageError;
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
+#endif
   return ServiceStatus::Ok;
 }
 
@@ -1073,7 +1116,7 @@ ServiceStatus PokemonService::loadBattleEntry(const uint32_t recordId, BattleRec
   if (readStatus != ServiceStatus::Ok) return readStatus;
   // "No entry" only counts once the files could be read: an entry made up from
   // the level's default moves and full HP would replace the real one.
-  if (!battleStore_.isReadable() || !movesetStore_.isReadable() || !ivEvStore_.isReadable()) {
+  if (!battleStore_.isLoaded() || !movesetStore_.isLoaded() || !ivEvStore_.isLoaded()) {
     LOG_ERR("PokemonService", "Battle data of record %u is unreadable", static_cast<unsigned>(recordId));
     return ServiceStatus::StorageError;
   }
@@ -1172,7 +1215,7 @@ bool PokemonService::recordIsShiny(const uint32_t recordId) {
 
 IvEvEntry PokemonService::ensureIvEv(const uint32_t recordId, const bool shiny) {
   if (recordId == 0) return {};
-  if (!ivEvStore_.isReadable()) return {};  // an entry may exist: rolling a new one would replace it
+  if (!ivEvStore_.isLoaded()) return {};  // an entry may exist: rolling a new one would replace it
   if (const IvEvEntry* existing = ivEvStore_.findEntry(recordId); existing != nullptr) {
     clearPendingIvEvRoll(recordId);
     return *existing;
@@ -1577,6 +1620,13 @@ ServiceStatus PokemonService::commitXp(PokemonState& state, PokemonRecord record
     return ServiceStatus::StorageError;
   }
   if (evSpeciesId != 0) addBattleEvs(recordId, evSpeciesId);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Battle and trainer XP. The reading credit counts its own level-ups.
+  if (currentLevel > previousLevel && !extrasCreditActive_) {
+    applyExtrasQuestEvent([](extras::ExtrasState& extrasState, bool) { return extras::recordQuestLevelUp(extrasState); },
+                          false);
+  }
+#endif
   if (currentLevel > previousLevel && ownStats != nullptr) {
     const IvEvEntry ivEvAfter = ensureIvEv(recordId);
     raiseCurrentHpByMaxHpGain(recordId, oldMaxHp,
@@ -1616,6 +1666,10 @@ ServiceStatus PokemonService::reset() {
   if (!hallOfFameStore_.reset()) {
     LOG_ERR("PokemonService", "Failed to reset Pokemon Hall of Fame store");
   }
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  // Extras after the main save (docs/extras/SAVE-SAFETY.md R6), best effort (R5).
+  if (!devicePokemonExtrasStore().resetProgress()) LOG_ERR("PokemonService", "Failed to reset Pokemon extras store");
+#endif
   return ServiceStatus::Ok;
 }
 
@@ -1634,6 +1688,9 @@ bool PokemonService::beginReadingSession() {
     return false;
   }
   readingSessionActive_ = true;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  setExtrasOpenBook(0, 0);  // the reader sets it on its first page turn
+#endif
   return true;
 }
 
@@ -1655,10 +1712,17 @@ void PokemonService::flushOnExit(const uint32_t nowMs) {
     LOG_ERR("PokemonService", "Retaining unsaved reading credit for the next session");
   }
   readingSessionActive_ = false;
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  setExtrasOpenBook(0, 0);  // after the last checkpoint used it
+#endif
 }
 
 bool PokemonService::creditFromTracker(void* context, const uint16_t minutes, const uint8_t bookProgressPercent) {
-  return static_cast<PokemonService*>(context)->creditMinutes(minutes, bookProgressPercent);
+  const bool credited = static_cast<PokemonService*>(context)->creditMinutes(minutes, bookProgressPercent);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  if (credited) noteExtrasHealth("Reading checkpoint");
+#endif
+  return credited;
 }
 
 bool PokemonService::creditMinutes(const uint16_t minutes, const uint8_t bookProgressPercent) {
@@ -1697,11 +1761,17 @@ bool PokemonService::creditMinutes(const uint16_t minutes, const uint8_t bookPro
   // Every Encounter this call queued (not just "the last event"): generatedEvent only keeps the LAST kind, so an
   // Encounter followed by an Evolution in the same call used to miss its shiny roll.
   if (random_.below != nullptr) {
+#if defined(CROSSINK_POKEMON_EXTRAS)
+    // The Pokedex awards raise the odds (docs/extras/features/15-awards.md).
+    const uint32_t shinyDenominator = extras::wildShinyDenominator(devicePokemonExtrasStore().state(), state);
+#else
+    constexpr uint32_t shinyDenominator = SHINY_CHANCE_DENOMINATOR;
+#endif
     const size_t pendingCount = pendingEventCount(state);
     for (size_t index = pendingBefore; index < pendingCount; ++index) {
       PendingEvent& queued = state.pendingEvents[index];
       if (queued.kind == PendingEventKind::Encounter) {
-        queued.isShiny = random_.below(random_.context, SHINY_CHANCE_DENOMINATOR) == 0;
+        queued.isShiny = random_.below(random_.context, shinyDenominator) == 0;
       }
     }
   }
@@ -1731,6 +1801,9 @@ bool PokemonService::creditMinutes(const uint16_t minutes, const uint8_t bookPro
     }
   }
   healPartyOnRead(state, minutes, previousMinuteRemainder);
+#if defined(CROSSINK_POKEMON_EXTRAS)
+  applyExtrasAfterCredit(minutes, bookProgressPercent, lifetimeMinutesBefore, result.previousLevel);
+#endif
   return true;
 }
 
