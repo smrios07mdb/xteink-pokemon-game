@@ -13,8 +13,8 @@ behind `#if defined(CROSSINK_POKEMON_EXTRAS)`; flag off, the build is upstream's
   through `grantTrainerReward()`. No new record kinds, no main-save format change.
 - Order of writes, "extras first, lose rather than duplicate":
   - pass: `spendBattlePass()` / `startTowerRun()` → save extras → battle starts;
-  - tower win: `recordTowerWin()` → save extras → (reward due) `grantTrainerReward()` on a main copy
-    and commit main;
+  - tower win: `recordTowerWin()` → save extras → XP to the finisher (main commit) → (reward due)
+    `grantTrainerReward()` on a main copy and commit main;
   - rematch win: battle flow's XP commit (main) → `recordRematchWin()` → save extras (a crash in
     between loses only the counter).
 - New `Screen` values are in-memory only (R2 does not apply).

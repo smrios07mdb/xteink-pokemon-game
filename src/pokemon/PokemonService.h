@@ -483,11 +483,12 @@ class PokemonService {
   void noteExtrasRematchWin(uint8_t gymIndex);
   // Battle Tower > Start run: spends a pass, new run seed, saves extras.
   ServiceStatus beginExtrasTowerRun();
-  // A tower battle won: extras first (wins, best streak), then on every 5th
-  // win one trainer item into the bag (main commit), then the party is
-  // healed for the next battle. `rewardItemId` 0 = none. A crash between
-  // the two commits loses the item, never doubles it (R6).
-  ServiceStatus noteExtrasTowerWin(extras::TowerWin& win, uint8_t& rewardItemId);
+  // A tower battle won: extras first (wins, best streak), then `xp` to
+  // `recordId` and on every 5th win one trainer item into the bag (main
+  // commits), then the party is healed for the next battle. `rewardItemId`
+  // 0 = none. A crash after the first commit loses the XP or the item, never
+  // doubles them (R6); a win that could not be saved pays nothing.
+  ServiceStatus noteExtrasTowerWin(uint32_t recordId, uint32_t xp, extras::TowerWin& win, uint8_t& rewardItemId);
   // A tower loss or Leave: the run ends (best streak kept). `wins` is the
   // run's win count before it ended.
   ServiceStatus endExtrasTowerRun(uint16_t& wins);
@@ -643,8 +644,14 @@ class PokemonService {
   // M3 quest events (section 5): load extras, apply, commit if changed. Best
   // effort: a failure never blocks the battle or catch that triggered it.
   void applyExtrasQuestEvent(uint8_t (*event)(extras::ExtrasState&, bool), bool argument);
-  // Commits `after`; then, when `items` holds any, puts them in the bag. A
-  // failed bag write commits `before` again (loss over duplication, R6).
+  // A main-save commit whose failure decides whether something is given back.
+  // A write reported as failed can still be on the card and be the newest save
+  // after a restart, so then the save is opened again to see. Unknown: it could
+  // not be opened; give nothing back (loss over duplication, R6).
+  enum class MainCommit : uint8_t { Written, NotWritten, Unknown };
+  MainCommit commitMainForExtras(const PokemonState& state, const RecordMutation& mutation = {});
+  // Commits `after`; then, when `items` holds any, puts them in the bag. A bag
+  // write that is not on the card commits `before` again (loss over duplication, R6).
   bool commitExtrasWithQuestItems(const extras::ExtrasState& before, const extras::ExtrasState& after,
                                   const extras::QuestRewards& items);
   // Forward page turns since the last credit that reached the extras file.

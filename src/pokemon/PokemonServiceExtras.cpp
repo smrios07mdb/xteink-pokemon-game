@@ -40,7 +40,10 @@ constexpr uint32_t BOSS_SHINY_DENOMINATOR = extras::BASE_SHINY_DENOMINATOR;
 using StatePtr = std::unique_ptr<extras::ExtrasState>;
 
 // ~1 KB: heap, not the reader task's stack (same as PokemonExtrasStore).
+// nullptr too while the extras files cannot be read: a copy of the defaults,
+// committed once the card reads again, would replace all extras progress.
 StatePtr copyExtrasState(PokemonExtrasStore& extrasStore) {
+  if (!extrasStore.readable()) return nullptr;
   return StatePtr(new (std::nothrow) extras::ExtrasState(extrasStore.state()));
 }
 
@@ -85,7 +88,7 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
 
   const StatePtr copy = copyExtrasState(extrasStore);
   if (!copy) {
-    LOG_ERR("PokemonService", "Out of memory applying extras");
+    LOG_ERR("PokemonService", "Extras unreadable or out of memory: not applied");
     return;
   }
 
@@ -118,7 +121,7 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
     const uint16_t previousMilestone = copy->lastRewardedStreakMilestone;
     const uint32_t previousMilestoneDay = copy->lastRewardedStreakDay;
     extras::markStreakMilestoneRewarded(*copy, streak, milestone);
-    bool queued = false;
+    MainCommit queued = MainCommit::NotWritten;
     if (extrasStore.commit(*copy)) {
       PokemonState state{};
       PokemonRecord leader{};
@@ -129,11 +132,11 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
         // A wild encounter like any other, so the awards' odds apply.
         encounter.isShiny =
             random_.below(random_.context, extras::wildShinyDenominator(extrasStore.state(), state)) == 0;
-        queued = store_.commit(state);
+        queued = commitMainForExtras(state);
       }
-      if (!queued) LOG_ERR("PokemonService", "Failed to queue the streak milestone encounter");
+      if (queued != MainCommit::Written) LOG_ERR("PokemonService", "Failed to queue the streak milestone encounter");
     }
-    if (!queued) {
+    if (queued == MainCommit::NotWritten) {
       copy->lastRewardedStreakMilestone = previousMilestone;
       copy->lastRewardedStreakDay = previousMilestoneDay;
     }
@@ -188,7 +191,8 @@ void PokemonService::applyExtrasAfterCredit(const uint16_t minutes, const uint8_
       // An expired set's ready rewards: extras first, then the bag.
       if (expired.count > 0 && !commitExtrasWithQuestItems(*beforeQuests, *copy, expired)) {
         LOG_ERR("PokemonService", "Failed to grant the rewards of the expired daily quests");
-        *copy = *beforeQuests;  // rotation retried at the next checkpoint
+        // Rotation retried at the next checkpoint, unless the bag may hold them.
+        if (*copy != extrasStore.state()) *copy = *beforeQuests;
       }
     }
   }
@@ -261,6 +265,18 @@ void PokemonService::applyExtrasQuestEvent(uint8_t (*event)(extras::ExtrasState&
   }
 }
 
+PokemonService::MainCommit PokemonService::commitMainForExtras(const PokemonState& state,
+                                                               const RecordMutation& mutation) {
+  if (store_.commit(state, mutation)) return MainCommit::Written;
+  // Heap: this runs below the reader task's reading checkpoint.
+  const std::unique_ptr<PokemonState> saved(new (std::nothrow) PokemonState());
+  if (!saved || store_.begin() != StoreBeginResult::Ready || !store_.loadState(*saved)) return MainCommit::Unknown;
+  // `state` still has the sequence it was loaded with; a commit raises it.
+  if (saved->sequence == state.sequence) return MainCommit::NotWritten;
+  saved->sequence = state.sequence;
+  return *saved == state ? MainCommit::Written : MainCommit::NotWritten;
+}
+
 bool PokemonService::commitExtrasWithQuestItems(const extras::ExtrasState& before, const extras::ExtrasState& after,
                                                 const extras::QuestRewards& items) {
   PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
@@ -268,18 +284,20 @@ bool PokemonService::commitExtrasWithQuestItems(const extras::ExtrasState& befor
   if (items.count == 0) return true;
   PokemonState state{};
   bool granted = false;
-  bool ok = store_.loadState(state);
-  if (ok) {
+  MainCommit saved = MainCommit::NotWritten;
+  if (store_.loadState(state)) {
     for (uint8_t index = 0; index < items.count; ++index) {
       // A full count drops that one item (grantQuestItem() leaves it out).
       granted = extras::grantQuestItem(state, items.itemIds[index]) || granted;
     }
-    ok = !granted || store_.commit(state);
+    saved = granted ? commitMainForExtras(state) : MainCommit::Written;
   }
-  if (ok) return true;
-  // The bag write failed: put the rewards back. A crash before this line
-  // loses them; nothing can give them twice.
-  if (!extrasStore.commit(before)) LOG_ERR("PokemonService", "Failed to restore daily quest rewards");
+  if (saved == MainCommit::Written) return true;
+  // The bag write failed: put the rewards back. A crash before this line, or a
+  // save that cannot be opened to check, loses them; nothing can give them twice.
+  if (saved == MainCommit::NotWritten && !extrasStore.commit(before)) {
+    LOG_ERR("PokemonService", "Failed to restore daily quest rewards");
+  }
   return false;
 }
 
@@ -376,10 +394,16 @@ ServiceStatus PokemonService::hatchReadyEgg(uint32_t& recordId, uint16_t& specie
   Gender gender = Gender::Unknown;
   chooseGenderForSpecies(eggSpecies, random_, gender);
   RecordMutation mutation{};
-  if (!extras::buildHatchedRecord(*copy, state, newId, gender, "", mutation) || !store_.commit(state, mutation)) {
+  const MainCommit appended = extras::buildHatchedRecord(*copy, state, newId, gender, "", mutation)
+                                  ? commitMainForExtras(state, mutation)
+                                  : MainCommit::NotWritten;
+  if (appended != MainCommit::Written) {
     LOG_ERR("PokemonService", "Failed to append the hatched Pokemon");
-    extras::resolvePendingHatch(*copy, nullptr);  // the egg stays ready
-    if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to clear the egg hatch intent");
+    // Unknown: the hatch stays pending and is settled the next time.
+    if (appended == MainCommit::NotWritten) {
+      extras::resolvePendingHatch(*copy, nullptr);  // the egg stays ready
+      if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to clear the egg hatch intent");
+    }
     return ServiceStatus::StorageError;
   }
   dropStaleEntries(newId);
@@ -582,8 +606,8 @@ bool PokemonService::deliverHeldExtrasBoss() {
   // 2. An ordinary wild Encounter and its balls, in the main save (R2, R3).
   const size_t pendingBefore = pendingEventCount(state);
   extras::BossReward reward{};
-  bool queued = extras::deliverBoss(state, speciesId, levelForXp(leader.totalXp), random_, reward);
-  if (queued) {
+  MainCommit queued = MainCommit::NotWritten;
+  if (extras::deliverBoss(state, speciesId, levelForXp(leader.totalXp), random_, reward)) {
     // Shininess at the plain odds, on the Encounter just queued.
     const size_t pendingCount = pendingEventCount(state);
     for (size_t index = pendingBefore; index < pendingCount && random_.below != nullptr; ++index) {
@@ -592,12 +616,14 @@ bool PokemonService::deliverHeldExtrasBoss() {
         queuedEvent.isShiny = random_.below(random_.context, BOSS_SHINY_DENOMINATOR) == 0;
       }
     }
-    queued = store_.commit(state);
+    queued = commitMainForExtras(state);
   }
-  if (queued) return true;
+  if (queued == MainCommit::Written) return true;
 
-  // 3. The main save did not take it: hold the boss again.
+  // 3. The main save did not take it: hold the boss again. Unknown: it may be
+  // in the queue, so it is not held a second time.
   LOG_ERR("PokemonService", "Failed to queue the book boss");
+  if (queued == MainCommit::Unknown) return false;
   if (!extras::holdBoss(*copy, speciesId) || !extrasStore.commit(*copy)) {
     LOG_ERR("PokemonService", "Failed to hold the book boss again");
   }
@@ -681,7 +707,8 @@ uint8_t PokemonService::grantExtrasTrainerItem(const uint8_t trainerLevel) {
   return itemId;
 }
 
-ServiceStatus PokemonService::noteExtrasTowerWin(extras::TowerWin& win, uint8_t& rewardItemId) {
+ServiceStatus PokemonService::noteExtrasTowerWin(const uint32_t recordId, const uint32_t xp, extras::TowerWin& win,
+                                                 uint8_t& rewardItemId) {
   rewardItemId = 0;
   PokemonExtrasStore& extrasStore = devicePokemonExtrasStore();
   if (extrasStore.readOnly()) return ServiceStatus::StorageError;
@@ -692,7 +719,10 @@ ServiceStatus PokemonService::noteExtrasTowerWin(extras::TowerWin& win, uint8_t&
     LOG_ERR("PokemonService", "Failed to save the Battle Tower win");
     return ServiceStatus::StorageError;
   }
-  // Extras first, then the item (lose rather than duplicate, R6).
+  // Extras first, then the XP and the item (lose rather than duplicate, R6).
+  if (xp > 0 && awardFixedXp(recordId, xp) != ServiceStatus::Ok) {
+    LOG_ERR("PokemonService", "Failed to award the Battle Tower XP");
+  }
   if (win.rewardDue) rewardItemId = grantExtrasTrainerItem(win.rewardLevel);
   applyExtrasQuestEvent(extras::recordQuestBattleWin, /*trainer=*/true);
   healExtrasTowerParty();
@@ -794,8 +824,10 @@ bool PokemonService::takeExtrasAwards(extras::AwardDelivery& delivery) {
     for (uint8_t index = 0; index < taken.itemCount; ++index) extras::grantQuestItem(mainState, taken.itemIds[index]);
     mainState.receivedItems = received;
     syncDashboardNotice(mainState);
-    if (!store_.commit(mainState)) {
+    const MainCommit saved = commitMainForExtras(mainState);
+    if (saved != MainCommit::Written) {
       LOG_ERR("PokemonService", "Failed to put the award items in the bag");
+      if (saved == MainCommit::Unknown) return false;  // they may be in the bag
       copy->awardsTold = told;
       copy->awardsGiven = given;
       if (!extrasStore.commit(*copy)) LOG_ERR("PokemonService", "Failed to restore the awards");
