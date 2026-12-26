@@ -1726,8 +1726,12 @@ bool PokemonService::creditFromTracker(void* context, const uint16_t minutes, co
 }
 
 bool PokemonService::creditMinutes(const uint16_t minutes, const uint8_t bookProgressPercent) {
+  if (minutes == 0) return false;
+  // A failed save can leave the store closed (opening it again to check may fail
+  // too). Without this, nothing read afterwards is saved.
+  if (!store_.isReady() && store_.begin() != StoreBeginResult::Ready) return false;
   PokemonState state{};
-  if (minutes == 0 || !store_.loadState(state) || state.partyRecordIds[0] == 0) return false;
+  if (!store_.loadState(state) || state.partyRecordIds[0] == 0) return false;
 
   PokemonRecord leader{};
   if (!store_.readRecord(state.partyRecordIds[0], leader)) {
