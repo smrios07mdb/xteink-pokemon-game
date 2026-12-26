@@ -110,18 +110,36 @@ bool moveLiveFilesToBackup() {
   return true;
 }
 
-// Puts the backup back in place - only used if the installing journal itself
-// turns out to be damaged, so the device is never left without a save.
-void restoreBackup() {
+// Puts the old save back once the journal is rejected. REJECTED_PATH stays until
+// every file is back, so a power cut or a failed move continues here on the next
+// start. A live file without a backup is then one already put back: nothing is
+// deleted on that account.
+bool finishRestore() {
+  bool restored = true;
   for (uint8_t id = 0; id < SAVE_BUNDLE_FILE_COUNT; ++id) {
     const std::string backup = backupPath(id);
-    const std::string live = livePath(id);
-    if (Storage.exists(backup.c_str())) {
-      replaceWith(backup, live);
-    } else {
-      removeIfPresent(live);
+    if (!Storage.exists(backup.c_str())) continue;
+    if (!replaceWith(backup, livePath(id))) {
+      LOG_ERR(LOG_TAG, "Failed to restore %s", backup.c_str());
+      restored = false;
     }
   }
+  return restored && removeIfPresent(REJECTED_PATH);
+}
+
+// For a journal that is damaged and so can never be installed.
+void rejectJournal() {
+  // Files only the transfer wrote have no backup to replace them. They go while
+  // the journal is still there: a cut in here just installs and rejects again.
+  for (uint8_t id = 0; id < SAVE_BUNDLE_FILE_COUNT; ++id) {
+    if (!Storage.exists(backupPath(id).c_str()) && !removeIfPresent(livePath(id))) return;
+  }
+  // From this rename on, no start installs from the journal again.
+  if (!replaceWith(INSTALLING_PATH, REJECTED_PATH)) {
+    LOG_ERR(LOG_TAG, "Failed to reject install journal");
+    return;
+  }
+  finishRestore();
 }
 
 bool installFromJournal() {
@@ -140,8 +158,7 @@ bool installFromJournal() {
     // Verified before commit, so this is SD corruption: keep the old save.
     journal.close();
     LOG_ERR(LOG_TAG, "Install journal unreadable, restoring previous save");
-    restoreBackup();
-    Storage.remove(INSTALLING_PATH);
+    rejectJournal();
     return false;
   }
   // A live file the bundle does not carry (e.g. a slot the sender never
@@ -177,8 +194,7 @@ bool installFromJournal() {
         // No retry can finish this one, and each would put the files ahead of
         // the damage back over whatever was played since: keep the old save.
         LOG_ERR(LOG_TAG, "Install journal damaged, restoring previous save");
-        restoreBackup();
-        Storage.remove(INSTALLING_PATH);
+        rejectJournal();
       }
       return false;
     }
@@ -284,13 +300,15 @@ bool commitStagedBundle() {
   // READY exists, step 4a may already be filling the backup folder.
   // An unfinished install means the live files are a mix of two saves;
   // that has to complete (applyPendingSaveTransfer()) before a new one.
-  if (Storage.exists(INSTALLING_PATH) || !clearBackup()) return false;
+  // An unfinished restore still needs the backup.
+  if (Storage.exists(INSTALLING_PATH) || Storage.exists(REJECTED_PATH) || !clearBackup()) return false;
   return replaceWith(STAGING_PATH, READY_PATH);
 }
 
 void discardStagedBundle() { removeIfPresent(STAGING_PATH); }
 
 bool applyPendingSaveTransfer() {
+  if (Storage.exists(REJECTED_PATH)) return finishRestore();
   if (Storage.exists(READY_PATH)) {
     if (!moveLiveFilesToBackup()) return false;
     if (!Storage.rename(READY_PATH, INSTALLING_PATH)) {
@@ -302,7 +320,7 @@ bool applyPendingSaveTransfer() {
   return installFromJournal();
 }
 
-bool moveLocalSaveToBackup() { return clearBackup() && moveLiveFilesToBackup(); }
+bool moveLocalSaveToBackup() { return !Storage.exists(REJECTED_PATH) && clearBackup() && moveLiveFilesToBackup(); }
 
 }  // namespace pokemon::save_transfer
 

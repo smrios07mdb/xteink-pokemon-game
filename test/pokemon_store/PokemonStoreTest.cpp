@@ -1012,11 +1012,65 @@ void permanentlyUnreadableSlotStillFallsBackInTheEnd() {
   Storage.clear();
 }
 
+// The reader restarts on every wake, so each try may come from a new store.
+pokemon::StoreBeginResult beginAfterRestart() {
+  pokemon::PokemonStore store;
+  return store.begin();
+}
+
+int restartsUntilReady() {
+  int failed = 0;
+  while (failed < 50 && beginAfterRestart() != pokemon::StoreBeginResult::Ready) ++failed;
+  return failed;
+}
+
+void unreadableTriesAreCountedAcrossRestarts() {
+  constexpr const char* SLOT = "/.crosspoint/pokemon-b.bin";
+  constexpr const char* COUNT = "/.crosspoint/pokemon-unreadable";
+  writeTwoSnapshots();
+  Storage.setFailNextOpens(SLOT, SIZE_MAX);
+  CHECK(restartsUntilReady() == 10);
+  CHECK(beginAfterRestart() == pokemon::StoreBeginResult::Ready);  // no second wait
+
+  // A good open clears the count: a later fault gets all its tries again.
+  Storage.setFailNextOpens(SLOT, 0);
+  CHECK(beginAfterRestart() == pokemon::StoreBeginResult::Ready);
+  CHECK(!Storage.exists(COUNT));
+  Storage.setFailNextOpens(SLOT, SIZE_MAX);
+  CHECK(restartsUntilReady() == 10);
+
+  // So does a save, which writes the given-up slot again.
+  pokemon::PokemonStore store;
+  pokemon::PokemonState state{};
+  CHECK(store.begin() == pokemon::StoreBeginResult::Ready);
+  CHECK(store.loadState(state));
+  Storage.setFailNextOpens(SLOT, 0);
+  CHECK(store.commit(state));
+  CHECK(!Storage.exists(COUNT));
+  Storage.clear();
+}
+
+void unreadableOldNamedSaveStillFallsBackInTheEnd() {
+  writeTwoSnapshots();
+  CHECK(Storage.rename("/.crosspoint/pokemon-a.bin", "/.crosspoint/pokemon-v2-a.bin"));
+  CHECK(Storage.rename("/.crosspoint/pokemon-b.bin", "/.crosspoint/pokemon-v2-b.bin"));
+  Storage.setFailNextOpens("/.crosspoint/pokemon-v2-b.bin", SIZE_MAX);
+  CHECK(restartsUntilReady() == 10);
+  pokemon::PokemonStore store;
+  pokemon::PokemonState state{};
+  CHECK(store.begin() == pokemon::StoreBeginResult::Ready);
+  CHECK(store.loadState(state));
+  CHECK(state.lifetimeMinutes == 0);
+  CHECK(Storage.exists("/.crosspoint/pokemon-v2-b.bin"));
+  Storage.clear();
+}
+
 // Between a nearby transfer's install steps the live files are a mix of two
 // saves (or gone), and finishing the install replaces them: nothing may be
 // played on top in the meantime.
 void saveIsNotOpenedWhileATransferIsHalfInstalled() {
-  for (const char* pending : {"/.crosspoint/pokemon-transfer.ready", "/.crosspoint/pokemon-transfer.installing"}) {
+  for (const char* pending : {"/.crosspoint/pokemon-transfer.ready", "/.crosspoint/pokemon-transfer.installing",
+                              "/.crosspoint/pokemon-transfer.rejected"}) {
     writeTwoSnapshots();
     HalFile journal = Storage.open(pending, O_WRONLY | O_CREAT | O_TRUNC);
     journal.close();
@@ -1058,6 +1112,8 @@ int main() {
   danglingEvolutionReferenceInTheLastPendingSlotIsRejected();
   unreadableNewerSlotIsNeverReplacedByTheOlderOne();
   permanentlyUnreadableSlotStillFallsBackInTheEnd();
+  unreadableTriesAreCountedAcrossRestarts();
+  unreadableOldNamedSaveStillFallsBackInTheEnd();
   saveIsNotOpenedWhileATransferIsHalfInstalled();
   return failures == 0 ? 0 : 1;
 }

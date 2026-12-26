@@ -255,6 +255,76 @@ void damagedFileInTheJournalRestoresTheOldSave() {
   CHECK(get(live("pokemon-a.bin")) == pattern(4000, 42));
 }
 
+// Commits a transfer whose last bundled file is damaged, over the receiver's save.
+void commitDamagedTransfer() {
+  Storage.clear();
+  putSenderSave();
+  const Bytes bundle = buildBundle();
+
+  Storage.clear();
+  putReceiverSave();
+  put(st::STAGING_PATH, bundle);
+  pokemon::SaveBundleHeader header;
+  CHECK(st::verifyStagedBundle(header) == st::VerifyResult::Ok);
+  CHECK(st::commitStagedBundle());
+  Storage.setByte(st::READY_PATH, bundle.size() - 10, 0xEE);
+}
+
+void checkReceiverSaveRestored() {
+  CHECK(get(live("pokemon-a.bin")) == pattern(4000, 9));
+  CHECK(get(live("pokemon-b.bin")) == pattern(4000, 10));
+  CHECK(get(live("pokemon-ivev-a.bin")) == pattern(900, 11));
+  CHECK(!Storage.exists(live("pokemon-battle-b.bin").c_str()));
+  CHECK(!Storage.exists(live("pokemon-hof-a.bin").c_str()));
+  CHECK(!Storage.exists(st::INSTALLING_PATH));
+  CHECK(!Storage.exists(st::REJECTED_PATH));
+}
+
+// The power goes with one file, then two, already put back.
+void restoreCutShortFinishesOnTheNextRun() {
+  for (const char* next : {"pokemon-b.bin", "pokemon-ivev-a.bin"}) {
+    commitDamagedTransfer();
+    Storage.setPowerCutOnRenameFrom(backup(next).c_str());
+    bool cut = false;
+    try {
+      st::applyPendingSaveTransfer();
+    } catch (const HalStorage::PowerCut&) {
+      cut = true;
+    }
+    CHECK(cut);
+    CHECK(get(live("pokemon-a.bin")) == pattern(4000, 9));  // the first is back
+    CHECK(Storage.exists(st::REJECTED_PATH));
+    CHECK(!Storage.exists(st::INSTALLING_PATH));
+
+    Storage.setPowerCutOnRenameFrom("");
+    CHECK(st::applyPendingSaveTransfer());
+    checkReceiverSaveRestored();
+  }
+}
+
+// A file that cannot be moved back keeps the marker until a later start manages it.
+void failedRestoreMoveIsTriedAgain() {
+  commitDamagedTransfer();
+  Storage.setFailRenameFrom(backup("pokemon-a.bin").c_str());
+  CHECK(!st::applyPendingSaveTransfer());
+  CHECK(Storage.exists(st::REJECTED_PATH));
+  CHECK(!st::applyPendingSaveTransfer());
+  CHECK(Storage.exists(st::REJECTED_PATH));
+  CHECK(get(backup("pokemon-a.bin")) == pattern(4000, 9));
+  CHECK(get(live("pokemon-b.bin")) == pattern(4000, 10));
+
+  // Neither a new transfer nor "move my save" may clear the backup meanwhile.
+  put(st::STAGING_PATH, pattern(64, 5));
+  CHECK(!st::commitStagedBundle());
+  st::discardStagedBundle();
+  CHECK(!st::moveLocalSaveToBackup());
+  CHECK(get(backup("pokemon-a.bin")) == pattern(4000, 9));
+
+  Storage.setFailRenameFrom("");
+  CHECK(st::applyPendingSaveTransfer());
+  checkReceiverSaveRestored();
+}
+
 // A read that fails says nothing about the journal: it stays for a retry.
 void unreadableCardKeepsTheJournalForTheNextRun() {
   Storage.clear();
@@ -294,6 +364,8 @@ int main() {
   interruptedInstallFinishesOnTheNextRun();
   unreadableJournalRestoresTheOldSave();
   damagedFileInTheJournalRestoresTheOldSave();
+  restoreCutShortFinishesOnTheNextRun();
+  failedRestoreMoveIsTriedAgain();
   unreadableCardKeepsTheJournalForTheNextRun();
   movingTheSaveLeavesItOnlyInTheBackup();
   if (failures != 0) {

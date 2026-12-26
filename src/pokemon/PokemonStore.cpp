@@ -21,6 +21,8 @@ constexpr const char* STORE_PATH_A = "/.crosspoint/pokemon-a.bin";
 constexpr const char* STORE_PATH_B = "/.crosspoint/pokemon-b.bin";
 constexpr const char* LEGACY_STORE_PATH_A = "/.crosspoint/pokemon-v2-a.bin";
 constexpr const char* LEGACY_STORE_PATH_B = "/.crosspoint/pokemon-v2-b.bin";
+// One byte. On the card because the reader restarts on every wake from sleep.
+constexpr const char* UNREADABLE_COUNT_PATH = "/.crosspoint/pokemon-unreadable";
 
 enum class InspectionResult : uint8_t {
   Missing,
@@ -299,6 +301,30 @@ bool recordIsInParty(const PokemonState& state, const uint32_t recordId) {
 
 }  // namespace
 
+bool PokemonStore::giveUpOnUnreadable() {
+  if (Storage.exists(UNREADABLE_COUNT_PATH)) {
+    FsFile file = Storage.open(UNREADABLE_COUNT_PATH, O_RDONLY);
+    uint8_t stored = 0;
+    if (file && readExact(file, &stored, sizeof(stored))) unreadableBegins_ = std::max(unreadableBegins_, stored);
+    file.close();
+  }
+  if (unreadableBegins_ >= UNREADABLE_BEGIN_LIMIT) return true;
+  ++unreadableBegins_;
+  FsFile file = Storage.open(UNREADABLE_COUNT_PATH, O_WRONLY | O_CREAT | O_TRUNC);
+  if (!file || !writeExact(file, &unreadableBegins_, sizeof(unreadableBegins_))) {
+    LOG_ERR("PokemonStore", "Failed to record an unreadable save");
+  }
+  file.close();
+  return false;
+}
+
+void PokemonStore::clearUnreadableCount() {
+  unreadableBegins_ = 0;
+  if (Storage.exists(UNREADABLE_COUNT_PATH) && !Storage.remove(UNREADABLE_COUNT_PATH)) {
+    LOG_ERR("PokemonStore", "Failed to clear the unreadable save count");
+  }
+}
+
 StoreBeginResult PokemonStore::begin() {
   ready_ = false;
   writable_ = false;
@@ -310,7 +336,8 @@ StoreBeginResult PokemonStore::begin() {
     return StoreBeginResult::Corrupt;
   }
 
-  if (Storage.exists(save_transfer::READY_PATH) || Storage.exists(save_transfer::INSTALLING_PATH)) {
+  if (Storage.exists(save_transfer::READY_PATH) || Storage.exists(save_transfer::INSTALLING_PATH) ||
+      Storage.exists(save_transfer::REJECTED_PATH)) {
     // The live files may be a mix of two saves, and finishing the install
     // replaces them: anything played on them until then would be lost.
     LOG_ERR("PokemonStore", "A save transfer is waiting to be installed");
@@ -326,25 +353,26 @@ StoreBeginResult PokemonStore::begin() {
   // One immediate retry, so that a single hiccup goes unnoticed.
   if (resultA == InspectionResult::Unreadable) resultA = inspectSnapshot(STORE_PATH_A, headerA, highestA);
   if (resultB == InspectionResult::Unreadable) resultB = inspectSnapshot(STORE_PATH_B, headerB, highestB);
+  bool gaveUp = false;
   if (resultA == InspectionResult::Unreadable || resultB == InspectionResult::Unreadable) {
-    if (unreadableBegins_ < UNREADABLE_BEGIN_LIMIT) {
-      ++unreadableBegins_;
-      return StoreBeginResult::Corrupt;
-    }
+    if (!giveUpOnUnreadable()) return StoreBeginResult::Corrupt;
+    gaveUp = true;
     if (resultA == InspectionResult::Unreadable) resultA = InspectionResult::Corrupt;
     if (resultB == InspectionResult::Unreadable) resultB = InspectionResult::Corrupt;
-  } else {
-    unreadableBegins_ = 0;
   }
   if (resultA == InspectionResult::Missing && resultB == InspectionResult::Missing) {
     SnapshotHeader legacyHeaderA{};
     SnapshotHeader legacyHeaderB{};
     uint32_t legacyHighestA = 0;
     uint32_t legacyHighestB = 0;
-    const InspectionResult legacyResultA = inspectSnapshot(LEGACY_STORE_PATH_A, legacyHeaderA, legacyHighestA);
-    const InspectionResult legacyResultB = inspectSnapshot(LEGACY_STORE_PATH_B, legacyHeaderB, legacyHighestB);
+    InspectionResult legacyResultA = inspectSnapshot(LEGACY_STORE_PATH_A, legacyHeaderA, legacyHighestA);
+    InspectionResult legacyResultB = inspectSnapshot(LEGACY_STORE_PATH_B, legacyHeaderB, legacyHighestB);
     if (legacyResultA == InspectionResult::Unreadable || legacyResultB == InspectionResult::Unreadable) {
-      return StoreBeginResult::Corrupt;  // try again rather than migrate the older one
+      // Try again rather than migrate the older one, up to the same limit.
+      if (!giveUpOnUnreadable()) return StoreBeginResult::Corrupt;
+      gaveUp = true;
+      if (legacyResultA == InspectionResult::Unreadable) legacyResultA = InspectionResult::Corrupt;
+      if (legacyResultB == InspectionResult::Unreadable) legacyResultB = InspectionResult::Corrupt;
     }
     if (legacyResultA == InspectionResult::Unsupported || legacyResultB == InspectionResult::Unsupported) {
       if (legacyResultA == InspectionResult::Corrupt || legacyResultB == InspectionResult::Corrupt) {
@@ -372,6 +400,8 @@ StoreBeginResult PokemonStore::begin() {
       return StoreBeginResult::Corrupt;
     }
   }
+  // While a file is being given up the count stays, so later starts do not wait again.
+  if (!gaveUp) clearUnreadableCount();
   if (resultA == InspectionResult::Unsupported || resultB == InspectionResult::Unsupported) {
     if (resultA == InspectionResult::Corrupt || resultB == InspectionResult::Corrupt) {
       return StoreBeginResult::Corrupt;
@@ -561,6 +591,8 @@ bool PokemonStore::writeSnapshot(const PokemonState& state, const RecordMutation
   activeIsA_ = destinationIsA;
   highestRecordId_ = verifiedHighestRecordId;
   ready_ = true;
+  // A file that was given up has now been written again: it gets a fresh count.
+  if (unreadableBegins_ != 0) clearUnreadableCount();
   return true;
 }
 
