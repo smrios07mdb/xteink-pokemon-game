@@ -295,7 +295,9 @@ bool PokemonService::commitExtrasWithQuestItems(const extras::ExtrasState& befor
   if (saved == MainCommit::Written) return true;
   // The bag write failed: put the rewards back. A crash before this line, or a
   // save that cannot be opened to check, loses them; nothing can give them twice.
-  if (saved == MainCommit::NotWritten && !extrasStore.commit(before)) LOG_ERR("PokemonService", "Failed to restore daily quest rewards");
+  if (saved == MainCommit::NotWritten && !extrasStore.commit(before)) {
+    LOG_ERR("PokemonService", "Failed to restore daily quest rewards");
+  }
   return false;
 }
 
