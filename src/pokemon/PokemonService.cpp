@@ -439,7 +439,7 @@ void PokemonService::maybeQueueTrainer(PokemonState& state, const PokemonRecord&
   }
 }
 
-ServiceStatus PokemonService::resolveTrainer(const bool won, uint8_t& rewardItemId) {
+ServiceStatus PokemonService::resolveTrainer(const bool won, uint8_t& rewardItemId, const uint32_t finisherRecordId) {
   rewardItemId = 0;
   PokemonState state{};
   const ServiceStatus stateStatus = loadReadyState(state);
@@ -454,7 +454,15 @@ ServiceStatus PokemonService::resolveTrainer(const bool won, uint8_t& rewardItem
     if (!store_.loadOwnedEvolutionNeeds(needs)) needs = {};
     if (!grantTrainerReward(state, level, needs, random_, rewardItemId)) rewardItemId = 0;
   }
-  if (!store_.commit(state)) {
+  bool saved = false;
+  if (won && finisherRecordId != 0) {
+    PokemonRecord finisher{};
+    saved = store_.readRecord(finisherRecordId, finisher) &&
+            commitXp(state, finisher, ROAD_TRAINER_VICTORY_XP, currentMaxHp(finisher)) == ServiceStatus::Ok;
+  } else {
+    saved = store_.commit(state);
+  }
+  if (!saved) {
     LOG_ERR("PokemonService", "Failed to resolve trainer");
     rewardItemId = 0;
     return ServiceStatus::StorageError;
@@ -1106,6 +1114,12 @@ ServiceStatus PokemonService::loadBattleEntry(const uint32_t recordId, BattleRec
   PokemonRecord record{};
   const ServiceStatus readStatus = readRecord(recordId, record);
   if (readStatus != ServiceStatus::Ok) return readStatus;
+  // "No entry" only counts once the files could be read: an entry made up from
+  // the level's default moves and full HP would replace the real one.
+  if (!battleStore_.isLoaded() || !movesetStore_.isLoaded() || !ivEvStore_.isLoaded()) {
+    LOG_ERR("PokemonService", "Battle data of record %u is unreadable", static_cast<unsigned>(recordId));
+    return ServiceStatus::StorageError;
+  }
 
   if (const BattleRecordEntry* existing = battleStore_.findEntry(recordId); existing != nullptr) {
     output = *existing;
@@ -1201,6 +1215,7 @@ bool PokemonService::recordIsShiny(const uint32_t recordId) {
 
 IvEvEntry PokemonService::ensureIvEv(const uint32_t recordId, const bool shiny) {
   if (recordId == 0) return {};
+  if (!ivEvStore_.isLoaded()) return {};  // an entry may exist: rolling a new one would replace it
   if (const IvEvEntry* existing = ivEvStore_.findEntry(recordId); existing != nullptr) {
     clearPendingIvEvRoll(recordId);
     return *existing;
@@ -1350,6 +1365,7 @@ void PokemonService::healPartyOnRead(const PokemonState& state, const uint16_t m
     const BaseStats* stats = baseStatsFor(record.speciesId);
     if (stats == nullptr) continue;
     const IvEvEntry ivEv = ensureIvEv(recordId);
+    if (ivEv.recordId != recordId) continue;  // unreadable: its max HP is unknown, heal at the next checkpoint
     constexpr size_t hpIndex = static_cast<size_t>(StatIndex::Hp);
     const uint16_t maxHp = battleMaxHp(stats->hp, levelForXp(record.totalXp), ivEv.iv[hpIndex], ivEv.ev[hpIndex]);
 
@@ -1504,21 +1520,57 @@ ServiceStatus PokemonService::awardBattleXp(const uint32_t recordId, const uint8
   // EVs accumulate independently of the XP/level cap below - unlike XP,
   // real Gen 1 EVs keep accruing even once a Pokemon is at its maximum
   // level, so this runs first and unconditionally.
-  if (const BaseStats* opponentStats = baseStatsFor(opponentSpeciesId); opponentStats != nullptr) {
-    IvEvEntry ivEv = ensureIvEv(recordId);
-    const std::array<uint8_t, STAT_COUNT> yield{opponentStats->evHp, opponentStats->evAttack,
-                                                 opponentStats->evDefense, opponentStats->evSpecial,
-                                                 opponentStats->evSpeed};
-    for (size_t index = 0; index < STAT_COUNT; ++index) {
-      ivEv.ev[index] = static_cast<uint8_t>(std::min<uint32_t>(255U, ivEv.ev[index] + yield[index]));
-    }
-    if (!ivEvStore_.upsertEntry(ivEv)) {
-      LOG_ERR("PokemonService", "Failed to persist EV gain for record %u", recordId);
-    }
-  }
+  addBattleEvs(recordId, opponentSpeciesId);
 
   if (evOnly) return ServiceStatus::Ok;
   return grantXp(record, battleVictoryXp(opponentLevel, levelForXp(record.totalXp)), oldMaxHp);
+}
+
+void PokemonService::addBattleEvs(const uint32_t recordId, const uint16_t opponentSpeciesId) {
+  const BaseStats* opponentStats = baseStatsFor(opponentSpeciesId);
+  if (opponentStats == nullptr) return;
+  IvEvEntry ivEv = ensureIvEv(recordId);
+  if (ivEv.recordId != recordId) return;  // the real entry could not be read
+  const std::array<uint8_t, STAT_COUNT> yield{opponentStats->evHp, opponentStats->evAttack, opponentStats->evDefense,
+                                              opponentStats->evSpecial, opponentStats->evSpeed};
+  for (size_t index = 0; index < STAT_COUNT; ++index) {
+    ivEv.ev[index] = static_cast<uint8_t>(std::min<uint32_t>(255U, ivEv.ev[index] + yield[index]));
+  }
+  if (!ivEvStore_.upsertEntry(ivEv)) {
+    LOG_ERR("PokemonService", "Failed to persist EV gain for record %u", recordId);
+  }
+}
+
+ServiceStatus PokemonService::finishWildKnockout(const uint32_t fighterRecordId, const uint8_t opponentLevel,
+                                                 const uint16_t opponentSpeciesId) {
+  PokemonState state{};
+  const ServiceStatus stateStatus = loadReadyState(state);
+  if (stateStatus != ServiceStatus::Ok) return stateStatus;
+  PokemonRecord leader{};
+  PokemonRecord fighter{};
+  if (state.partyRecordIds[0] == 0 || !store_.readRecord(state.partyRecordIds[0], leader) ||
+      !store_.readRecord(fighterRecordId, fighter)) {
+    return ServiceStatus::StorageError;
+  }
+  RecordMutation none{};
+  if (!pokemon::resolveEncounter(state, leader, EncounterChoice::Pass, "", none)) return ServiceStatus::NotApplicable;
+  return commitXp(state, fighter, battleVictoryXp(opponentLevel, levelForXp(fighter.totalXp)), currentMaxHp(fighter),
+                  opponentSpeciesId);
+}
+
+ServiceStatus PokemonService::finishWildCatch(const uint32_t fighterRecordId, const uint8_t opponentLevel,
+                                              const uint16_t opponentSpeciesId,
+                                              const std::array<uint8_t, STAT_COUNT>& battleIvs,
+                                              uint32_t& caughtRecordId) {
+  // The catch and the XP change two different records, so they are two commits.
+  // Catch first: cut off in between, this costs one battle's XP instead of
+  // paying it again for the same, still waiting Pokemon.
+  const ServiceStatus caught = resolveEncounter(EncounterChoice::Catch, caughtRecordId, &battleIvs);
+  if (caught != ServiceStatus::Ok) return caught;
+  if (awardBattleXp(fighterRecordId, opponentLevel, false, opponentSpeciesId) != ServiceStatus::Ok) {
+    LOG_ERR("PokemonService", "Failed to award catch XP");
+  }
+  return ServiceStatus::Ok;
 }
 
 ServiceStatus PokemonService::awardFixedXp(const uint32_t recordId, const uint32_t xp) {
@@ -1536,20 +1588,24 @@ uint16_t PokemonService::currentMaxHp(const PokemonRecord& record) {
   return battleMaxHp(stats->hp, levelForXp(record.totalXp), ivEv.iv[hpIndex], ivEv.ev[hpIndex]);
 }
 
-ServiceStatus PokemonService::grantXp(PokemonRecord record, const uint32_t xpGained, const uint16_t oldMaxHp) {
+ServiceStatus PokemonService::grantXp(const PokemonRecord& record, const uint32_t xpGained, const uint16_t oldMaxHp) {
+  if (record.totalXp >= MAXIMUM_TOTAL_XP) return ServiceStatus::Ok;  // already level 100 - nothing to gain
+  PokemonState state{};
+  const ServiceStatus stateStatus = loadReadyState(state);
+  if (stateStatus != ServiceStatus::Ok) return stateStatus;
+  return commitXp(state, record, xpGained, oldMaxHp);
+}
+
+ServiceStatus PokemonService::commitXp(PokemonState& state, PokemonRecord record, const uint32_t xpGained,
+                                       const uint16_t oldMaxHp, const uint16_t evSpeciesId) {
   const uint32_t recordId = record.recordId;
   const BaseStats* ownStats = baseStatsFor(record.speciesId);
   constexpr size_t ownHpIndex = static_cast<size_t>(StatIndex::Hp);
 
   const uint8_t previousLevel = levelForXp(record.totalXp);
-  if (record.totalXp >= MAXIMUM_TOTAL_XP) return ServiceStatus::Ok;  // already level 100 - nothing to gain
-
   record.totalXp = std::min<uint32_t>(record.totalXp + xpGained, MAXIMUM_TOTAL_XP);
   const uint8_t currentLevel = levelForXp(record.totalXp);
 
-  PokemonState state{};
-  const ServiceStatus stateStatus = loadReadyState(state);
-  if (stateStatus != ServiceStatus::Ok) return stateStatus;
   queueMoveLearnIfNeeded(state, record, previousLevel, currentLevel);
   // Only when this win actually gained a level, like the reading path: checking after
   // every win re-asked a player who had just cancelled an evolution after each later
@@ -1563,6 +1619,7 @@ ServiceStatus PokemonService::grantXp(PokemonRecord record, const uint32_t xpGai
     LOG_ERR("PokemonService", "Failed to award battle XP");
     return ServiceStatus::StorageError;
   }
+  if (evSpeciesId != 0) addBattleEvs(recordId, evSpeciesId);
 #if defined(CROSSINK_POKEMON_EXTRAS)
   // Battle and trainer XP. The reading credit counts its own level-ups.
   if (currentLevel > previousLevel && !extrasCreditActive_) {

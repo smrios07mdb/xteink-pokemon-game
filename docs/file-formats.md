@@ -305,6 +305,15 @@ the journal to `pokemon-transfer.installing`, writes each file as
 `<name>.tmp` and renames it into place, then deletes the journal. A leftover
 `.ready`/`.installing` is finished the next time the Pokémon game loads; a
 leftover `.part` is unverified and ignored (overwritten by the next transfer).
+While a `.ready`/`.installing` is there the game keeps its save closed, since
+the live files may be a mix of two saves. If a file in the journal turns out to
+be damaged, the journal is renamed to `pokemon-transfer.rejected`, the previous
+save is put back from the backup, and the marker is deleted once every file is
+back. The save stays closed until then, and the journal is never installed again.
+
+`/.crosspoint/pokemon-unreadable` holds one byte: how many times in a row a save
+file could not be read. After ten the game opens without that file. A good open
+or the next save deletes it.
 
 ## `/pokemon/`
 

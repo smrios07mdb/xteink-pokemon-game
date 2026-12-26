@@ -1059,6 +1059,7 @@ void PokemonService::healExtrasTowerParty() {
     const BaseStats* stats = baseStatsFor(record.speciesId);
     if (stats == nullptr) continue;
     const IvEvEntry ivEv = ensureIvEv(recordId);
+    if (ivEv.recordId != recordId) continue;  // unreadable: its max HP is unknown
     constexpr size_t hpIndex = static_cast<size_t>(StatIndex::Hp);
     BattleRecordEntry healed = *existing;
     healed.currentHp = battleMaxHp(stats->hp, levelForXp(record.totalXp), ivEv.iv[hpIndex], ivEv.ev[hpIndex]);

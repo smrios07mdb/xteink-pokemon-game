@@ -158,8 +158,10 @@ class PokemonService {
   // Ends the front Trainer event (PendingEventKind::Trainer) after its
   // battle, or when the player declines it. A won battle leaves an item
   // (grantTrainerReward()) in the bag in the same write; `rewardItemId` is
-  // that item, or 0.
-  ServiceStatus resolveTrainer(bool won, uint8_t& rewardItemId);
+  // that item, or 0. `finisherRecordId`, the Pokemon that won the battle, gets
+  // ROAD_TRAINER_VICTORY_XP in that same write, so a trainer that is still
+  // waiting has never paid out yet.
+  ServiceStatus resolveTrainer(bool won, uint8_t& rewardItemId, uint32_t finisherRecordId = 0);
   // Empties the "items received" summary once the player has seen it
   // (NotApplicable when it was already empty).
   ServiceStatus clearReceivedItems();
@@ -341,6 +343,13 @@ class PokemonService {
   // grants the EVs alone.
   ServiceStatus awardBattleXp(uint32_t recordId, uint8_t opponentLevel, bool evOnly,
                              uint16_t opponentSpeciesId);
+  // Ends the front Encounter event after its Pokemon was knocked out: clears it
+  // and grants the fighter's XP in one write, then the EVs. An encounter that
+  // is still waiting after a failed write has never paid out yet.
+  ServiceStatus finishWildKnockout(uint32_t fighterRecordId, uint8_t opponentLevel, uint16_t opponentSpeciesId);
+  // Same for a caught one: resolveEncounter(Catch), and only then the XP/EVs.
+  ServiceStatus finishWildCatch(uint32_t fighterRecordId, uint8_t opponentLevel, uint16_t opponentSpeciesId,
+                                const std::array<uint8_t, STAT_COUNT>& battleIvs, uint32_t& caughtRecordId);
   // Grants a fixed amount of XP to recordId with the same level-up handling
   // as awardBattleXp() (moves to learn, evolution prompt, HP raised by the
   // max-HP gain) - a beaten road trainer's ROAD_TRAINER_VICTORY_XP.
@@ -351,6 +360,8 @@ class PokemonService {
   // for a given recordId - covers both a brand-new record (just caught/
   // picked as a starter) and backfilling a record created before this
   // mechanic existed (both cases look identical: no side-file entry yet).
+  // While the IV/EV file cannot be read, returns an empty entry (recordId 0)
+  // and rolls nothing: whether this Pokemon has one is unknown.
   // Best-effort: if persisting the fresh roll fails, the SAME rolled value
   // is still returned and reused on every subsequent call (see
   // pendingIvEvRolls_) rather than rolling a brand new one each time -
@@ -563,10 +574,15 @@ class PokemonService {
   // touching the bag without duplicating all of that branching.
   UseConsumableOutcome useConsumableImpl(uint32_t recordId, uint8_t itemId, bool dryRun, ConsumableUse use);
   void healPartyOnRead(const PokemonState& state, uint16_t minutes, uint8_t previousMinuteRemainder);
-  // awardBattleXp()/awardFixedXp()'s shared tail: adds xpGained (capped at
-  // MAXIMUM_TOTAL_XP), queues moves/evolution for a level gained, commits,
-  // and raises current HP by the max-HP gain over `oldMaxHp`.
-  ServiceStatus grantXp(PokemonRecord record, uint32_t xpGained, uint16_t oldMaxHp);
+  // awardBattleXp()/awardFixedXp()'s shared tail: commitXp() on the saved state.
+  ServiceStatus grantXp(const PokemonRecord& record, uint32_t xpGained, uint16_t oldMaxHp);
+  // Adds xpGained (capped at MAXIMUM_TOTAL_XP), queues moves/evolution for a
+  // level gained, commits together with whatever the caller already changed in
+  // `state`, then adds the EVs of `evSpeciesId` (0: none) and raises current HP
+  // by the max-HP gain over `oldMaxHp`.
+  ServiceStatus commitXp(PokemonState& state, PokemonRecord record, uint32_t xpGained, uint16_t oldMaxHp,
+                         uint16_t evSpeciesId = 0);
+  void addBattleEvs(uint32_t recordId, uint16_t opponentSpeciesId);
   uint16_t currentMaxHp(const PokemonRecord& record);
   // Every TRAINER_CHECK_MINUTES of lifetime reading, one chance of meeting a
   // road trainer (rollRoadTrainer()), levelled by the book's progress and

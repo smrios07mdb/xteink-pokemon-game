@@ -22,14 +22,12 @@ class PokemonIvEvStore {
   // only needed to force a re-read).
   void load() const;
   const IvEvEntry* findEntry(uint32_t recordId) const;
-#if defined(CROSSINK_POKEMON_EXTRAS)
   // False when the files could not be read just now: findEntry() then finds
-  // nothing, which must not be taken for "no entry" (Extras traders).
+  // nothing, which must not be taken for "no entry".
   bool isLoaded() const {
     if (!loaded_) load();
     return loaded_;
   }
-#endif
   // Inserts/replaces an entry and rewrites the whole (inactive) file, then
   // flips the active pointer only after a read-back verifies it. Returns
   // false only for a validation failure (see upsertIvEvEntry) or a write

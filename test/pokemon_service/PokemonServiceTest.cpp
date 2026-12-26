@@ -3409,3 +3409,180 @@ TEST(PokemonService, ATrainerShowsUpEveryThirtyMinutesAndLeavesAnItemWhenBeaten)
   EXPECT_EQ(state.receivedItems, (std::array<uint8_t, pokemon::POKEMON_ITEM_ID_MAX>{}));
   EXPECT_EQ(service.clearReceivedItems(), pokemon::ServiceStatus::NotApplicable);
 }
+
+// One failed card read while a side file is first opened must never turn into
+// "this Pokemon has no data yet": the next write would replace the real data.
+TEST(PokemonService, OneFailedReadOfTheIvEvFileNeverReplacesTrainedStats) {
+  for (size_t failedOpens = 1; failedOpens <= 4; ++failedOpens) {
+    Storage.clear();
+    pokemon::PokemonStore store;
+    seedStarter(store);
+    pokemon::IvEvEntry trained{};
+    trained.recordId = 1;
+    trained.iv = {15, 14, 13, 12, 11};
+    trained.ev = {100, 90, 80, 70, 60};
+    {
+      pokemon::PokemonIvEvStore written;
+      ASSERT_TRUE(written.upsertEntry(trained));
+    }
+    pokemon::PokemonBattleStore battleStore;
+    pokemon::PokemonIvEvStore ivEvStore;
+    pokemon::PokemonHallOfFameStore hallOfFameStore;
+    pokemon::PokemonService service(store, battleStore, ivEvStore, hallOfFameStore, {nullptr, zeroRandom});
+
+    Storage.setFailNextOpens("/.crosspoint/pokemon-ivev-a.bin", failedOpens);
+    pokemon::BattleRecordEntry entry{};
+    service.ensureIvEv(1);
+    service.loadBattleEntry(1, entry);
+    service.awardBattleXp(1, 5, /*evOnly=*/true, 4);
+    service.creditMinutes(5, 10);
+    Storage.setFailNextOpens("", 0);
+
+    pokemon::PokemonIvEvStore reopened;
+    const pokemon::IvEvEntry* kept = reopened.findEntry(1);
+    ASSERT_NE(kept, nullptr);
+    EXPECT_EQ(kept->iv, trained.iv) << failedOpens << " failed opens";
+    for (size_t stat = 0; stat < pokemon::STAT_COUNT; ++stat) {
+      EXPECT_GE(kept->ev[stat], trained.ev[stat]) << failedOpens << " failed opens, stat " << stat;
+    }
+  }
+}
+
+TEST(PokemonService, OneFailedReadOfTheBattleOrMovesFileNeverReplacesTheMoveset) {
+  for (const bool battleEntryKept : {true, false}) {
+    for (const char* path : {"/.crosspoint/pokemon-battle-a.bin", "/.crosspoint/pokemon-moves-a.bin"}) {
+      for (size_t failedOpens = 1; failedOpens <= 4; ++failedOpens) {
+        Storage.clear();
+        pokemon::PokemonStore store;
+        seedStarter(store);
+        // Surf and Fly, with PP Ups: nothing a level 5 Pikachu gets by itself.
+        const std::array<uint8_t, pokemon::BATTLE_MOVE_SLOTS> moves{57, 19, 0, 0};
+        const std::array<uint8_t, pokemon::BATTLE_MOVE_SLOTS> ppUp{3, 1, 0, 0};
+        pokemon::BattleRecordEntry saved{};
+        saved.recordId = 1;
+        saved.moves = moves;
+        saved.ppUp = ppUp;
+        saved.pp = {3, 2, 0, 0};
+        saved.currentHp = 1;
+        if (battleEntryKept) {
+          pokemon::PokemonBattleStore written;
+          ASSERT_TRUE(written.upsertEntry(saved));
+        }
+        {
+          pokemon::PokemonMovesetStore written;
+          ASSERT_TRUE(written.upsertEntry(pokemon::MovesetEntry{1, moves, ppUp}));
+        }
+        pokemon::PokemonBattleStore battleStore;
+        pokemon::PokemonIvEvStore ivEvStore;
+        pokemon::PokemonHallOfFameStore hallOfFameStore;
+        pokemon::PokemonService service(store, battleStore, ivEvStore, hallOfFameStore, {nullptr, zeroRandom});
+
+        // What starting a fight and playing one turn does.
+        Storage.setFailNextOpens(path, failedOpens);
+        pokemon::BattleRecordEntry entry{};
+        for (int attempt = 0; attempt < 5; ++attempt) {
+          if (service.loadBattleEntry(1, entry) != pokemon::ServiceStatus::Ok) continue;
+          service.saveBattleEntry(entry);
+          break;
+        }
+        Storage.setFailNextOpens("", 0);
+
+        pokemon::PokemonMovesetStore movesReopened;
+        const pokemon::MovesetEntry* keptMoves = movesReopened.findEntry(1);
+        ASSERT_NE(keptMoves, nullptr);
+        EXPECT_EQ(keptMoves->moves, moves) << path << ", " << failedOpens << " failed opens";
+        EXPECT_EQ(keptMoves->ppUp, ppUp) << path << ", " << failedOpens << " failed opens";
+        pokemon::PokemonBattleStore battleReopened;
+        if (const pokemon::BattleRecordEntry* kept = battleReopened.findEntry(1); kept != nullptr) {
+          EXPECT_EQ(kept->moves, moves) << path << ", " << failedOpens << " failed opens";
+          if (battleEntryKept) EXPECT_EQ(kept->currentHp, 1U) << path << ", " << failedOpens << " failed opens";
+        }
+      }
+    }
+  }
+}
+
+namespace {
+
+// Puts one event at the front of the starter's queue.
+void queueFront(pokemon::PokemonStore& store, const pokemon::PendingEvent& event) {
+  pokemon::PokemonState state{};
+  ASSERT_TRUE(store.loadState(state));
+  state.pendingEvents = {};
+  state.pendingEvents[0] = event;
+  if (event.kind == pokemon::PendingEventKind::Encounter) {
+    ASSERT_TRUE(pokemon::markSpecies(state.seenSpecies, event.speciesId));
+  }
+  ASSERT_TRUE(store.commit(state));
+}
+
+enum class BattleEnd : uint8_t { Trainer, Knockout, Catch };
+
+}  // namespace
+
+// The power can go, or the card can fill up, at any byte while a won battle is
+// being saved. Whatever is on the card afterwards, a battle that is still
+// waiting must not have paid out already - it would be won a second time.
+TEST(PokemonService, InterruptedBattleEndNeverPaysTwice) {
+  for (const BattleEnd end : {BattleEnd::Trainer, BattleEnd::Knockout, BattleEnd::Catch}) {
+    bool finished = false;
+    for (size_t limit = 0; !finished && limit < 40000; limit += 97) {
+      Storage.clear();
+      pokemon::PokemonStore store;
+      pokemon::PokemonBattleStore battleStore;
+      pokemon::PokemonIvEvStore ivEvStore;
+      pokemon::PokemonHallOfFameStore hallOfFameStore;
+      seedStarter(store);
+      pokemon::PokemonService service(store, battleStore, ivEvStore, hallOfFameStore, {nullptr, zeroRandom});
+      const pokemon::IvEvEntry before = service.ensureIvEv(1);
+      const pokemon::PendingEvent trainer{0x1234, 1, 5, pokemon::Gender::Unknown, pokemon::EvolutionItem::None,
+                                          pokemon::PendingEventKind::Trainer};
+      const pokemon::PendingEvent wild{0, 4, 5, pokemon::Gender::Male, pokemon::EvolutionItem::None,
+                                       pokemon::PendingEventKind::Encounter};
+      queueFront(store, end == BattleEnd::Trainer ? trainer : wild);
+      pokemon::PokemonRecord fighter{};
+      ASSERT_TRUE(store.readRecord(1, fighter));
+      const uint32_t xpBefore = fighter.totalXp;
+
+      Storage.setWriteLimit(limit);
+      uint8_t reward = 0;
+      uint32_t caught = 0;
+      pokemon::ServiceStatus status = pokemon::ServiceStatus::Ok;
+      switch (end) {
+        case BattleEnd::Trainer:
+          status = service.resolveTrainer(true, reward, 1);
+          break;
+        case BattleEnd::Knockout:
+          status = service.finishWildKnockout(1, 5, 4);
+          break;
+        case BattleEnd::Catch:
+          status = service.finishWildCatch(1, 5, 4, before.iv, caught);
+          break;
+      }
+      Storage.clearWriteLimit();
+
+      pokemon::PokemonStore reopened;
+      ASSERT_EQ(reopened.begin(), pokemon::StoreBeginResult::Ready);
+      pokemon::PokemonState state{};
+      ASSERT_TRUE(reopened.loadState(state));
+      ASSERT_TRUE(reopened.readRecord(1, fighter));
+      if (pokemon::pendingEventFront(state) != nullptr) {
+        EXPECT_NE(status, pokemon::ServiceStatus::Ok);
+        pokemon::PokemonIvEvStore ivEvReopened;
+        const pokemon::IvEvEntry* after = ivEvReopened.findEntry(1);
+        ASSERT_NE(after, nullptr);
+        if (fighter.totalXp != xpBefore || after->ev != before.ev) {
+          ADD_FAILURE() << "battle end " << static_cast<int>(end) << " paid but still waiting, cut at " << limit;
+          break;  // one cut point is proof enough
+        }
+      } else {
+        EXPECT_EQ(status, pokemon::ServiceStatus::Ok);
+        // One commit clears a trainer or a knocked-out wild Pokemon and pays for it.
+        if (end != BattleEnd::Catch) EXPECT_GT(fighter.totalXp, xpBefore);
+      }
+      finished = status == pokemon::ServiceStatus::Ok && fighter.totalXp > xpBefore &&
+                 (end == BattleEnd::Trainer || service.peekIvEv(1).ev != before.ev);
+    }
+    EXPECT_TRUE(finished || HasFailure());
+  }
+}

@@ -106,7 +106,11 @@ class HalStorage {
     failWritableOpen_ = false;
     failRemove_ = false;
     failRename_ = false;
+    failRenameFrom_.clear();
+    powerCutRenameFrom_.clear();
     failRead_ = false;
+    failOpenPath_.clear();
+    failOpenCount_ = 0;
     corruptNextWritePath_.clear();
     corruptNextWriteOffset_ = 0;
   }
@@ -124,6 +128,17 @@ class HalStorage {
   void setFailRemove(const bool fail) { failRemove_ = fail; }
   void setFailRename(const bool fail) { failRename_ = fail; }
   void setFailRead(const bool fail) { failRead_ = fail; }
+  // rename() of this one path fails.
+  void setFailRenameFrom(const char* path) { failRenameFrom_ = path; }
+  // The power goes just before this path is renamed: rename() throws PowerCut.
+  struct PowerCut {};
+  void setPowerCutOnRenameFrom(const char* path) { powerCutRenameFrom_ = path; }
+  // The next `count` read-only opens of `path` fail, then it opens normally
+  // again: a card hiccup, with the file itself intact.
+  void setFailNextOpens(const char* path, const size_t count) {
+    failOpenPath_ = path;
+    failOpenCount_ = count;
+  }
   void setByte(const char* path, const size_t offset, const uint8_t value) {
     auto found = files_.find(path);
     if (found != files_.end() && offset < found->second.size()) found->second[offset] = value;
@@ -191,7 +206,8 @@ class HalStorage {
     return !failRemove_ && files_.erase(path) != 0;
   }
   bool rename(const char* oldPath, const char* newPath) {
-    if (failRename_ || exists(newPath)) return false;
+    if (!powerCutRenameFrom_.empty() && powerCutRenameFrom_ == oldPath) throw PowerCut{};
+    if (failRename_ || failRenameFrom_ == oldPath || exists(newPath)) return false;
     writtenPaths_.insert(oldPath);
     writtenPaths_.insert(newPath);
     if (isDirectory(oldPath)) return renameDirectory(oldPath, newPath);
@@ -207,6 +223,10 @@ class HalStorage {
     if (openCounts_[key] != 0) return {};
     const bool writable = (flags & (O_WRONLY | O_RDWR)) != 0;
     if (writable && failWritableOpen_) return {};
+    if (!writable && failOpenCount_ != 0 && failOpenPath_ == key) {
+      --failOpenCount_;
+      return {};
+    }
     auto found = files_.find(key);
     if (found == files_.end()) {
       if (isDirectory(key)) return writable ? HalFile() : openDirectory(key);
@@ -282,6 +302,10 @@ class HalStorage {
   bool failRemove_ = false;
   bool failRename_ = false;
   bool failRead_ = false;
+  std::string failRenameFrom_{};
+  std::string powerCutRenameFrom_{};
+  std::string failOpenPath_{};
+  size_t failOpenCount_ = 0;
   std::string corruptNextWritePath_{};
   size_t corruptNextWriteOffset_ = 0;
 

@@ -28,11 +28,16 @@ namespace pokemon {
 //           then deletes .installing
 //      Both steps are idempotent, and devicePokemonService() runs this before
 //      any store is touched, so a half-finished install completes on boot.
+//      Until then PokemonStore::begin() keeps the save closed. A journal that
+//      turns out to be damaged is renamed to .rejected, after which it is never
+//      installed: the backup is put back instead, over as many boots as it
+//      takes, and the save stays closed until .rejected is gone.
 namespace save_transfer {
 
 constexpr const char* STAGING_PATH = "/.crosspoint/pokemon-transfer.part";
 constexpr const char* READY_PATH = "/.crosspoint/pokemon-transfer.ready";
 constexpr const char* INSTALLING_PATH = "/.crosspoint/pokemon-transfer.installing";
+constexpr const char* REJECTED_PATH = "/.crosspoint/pokemon-transfer.rejected";
 constexpr const char* BACKUP_DIRECTORY = "/.crosspoint/pokemon-backup";
 
 // True when this device has a main save snapshot on SD.

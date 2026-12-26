@@ -24,6 +24,11 @@ enum class PcOrder : uint8_t {
 
 class PokemonStore {
  public:
+  // A slot that exists but cannot be read (as opposed to one that reads as
+  // damaged) reports Corrupt and leaves the store closed, so that the next call
+  // tries again: falling back to the older slot would make the next commit()
+  // overwrite the newer save. Only after UNREADABLE_BEGIN_LIMIT calls in a row,
+  // counted across restarts, is that slot given up.
   StoreBeginResult begin();
 #if defined(CROSSINK_POKEMON_EXTRAS)
   // Extras (Party sleep screen): opens the save for reading only. Unlike
@@ -69,13 +74,20 @@ class PokemonStore {
   bool reset();
 
  private:
+  static constexpr uint8_t UNREADABLE_BEGIN_LIMIT = 10;
+
   bool writeSnapshot(const PokemonState& state, const RecordMutation& mutation, bool discardRecords);
+  // Counts one more begin() that met an unreadable file; true once there have
+  // been enough to stop waiting for it.
+  bool giveUpOnUnreadable();
+  void clearUnreadableCount();
 
   SnapshotHeader activeHeader_{};
   uint32_t highestRecordId_ = 0;
   bool activeIsA_ = false;
   bool ready_ = false;
   bool writable_ = false;
+  uint8_t unreadableBegins_ = 0;
 };
 
 }  // namespace pokemon
