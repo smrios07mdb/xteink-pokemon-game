@@ -365,6 +365,32 @@ void aClaimedRewardIsNotLostToOneMisread() {
   CHECK(bagTotal(game->state()) == bagBefore + 4U);
 }
 
+// --- 6. The save is left closed while reading --------------------------------
+
+// The streak milestone save cannot be checked, and neither can the save be
+// opened again. Once the card recovers, the same reading session goes on
+// counting.
+void readingGoesOnAfterAnUnsureMilestoneSave() {
+  size_t unsure = 0;
+  for (const char* path : {MAIN_A, MAIN_B}) {
+    for (size_t skipped = 0; skipped < 30; ++skipped) {
+      auto game = newGame({Feature::Streaks});
+      testStreak = {true, 7, TODAY};
+      const uint32_t minutesBefore = game->state().lifetimeMinutes;
+      CHECK(game->service.beginReadingSession());
+      Storage.setFailNextOpens(path, 3, skipped);  // the check, then both tries to open it again
+      const bool credited = game->service.creditMinutes(1, 40);
+      Storage.setFailNextOpens(path, 0);
+      if (!credited || game->store.isReady()) continue;
+      ++unsure;
+      CHECK(game->service.creditMinutes(1, 40));  // before anything else opens the save
+      CHECK(game->state().lifetimeMinutes == minutesBefore + 2U);
+      CHECK(countEncounters(game->state()) <= 1);  // 0 when it was never written
+    }
+  }
+  CHECK(unsure > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -385,6 +411,7 @@ int main() {
       {"aTowerFightNeverPaysTwice", aTowerFightNeverPaysTwice},
       {"theSameDaysQuestsArePaidOnce", theSameDaysQuestsArePaidOnce},
       {"aClaimedRewardIsNotLostToOneMisread", aClaimedRewardIsNotLostToOneMisread},
+      {"readingGoesOnAfterAnUnsureMilestoneSave", readingGoesOnAfterAnUnsureMilestoneSave},
   };
   for (const auto& test : tests) {
     const int before = failures;
