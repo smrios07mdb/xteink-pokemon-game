@@ -28,6 +28,12 @@ class PokemonBattleStore {
   // every other method on first use (idempotent, so an explicit call is only
   // needed to force a re-read).
   void load() const;
+  // False while the files on the card could not be read (load() retries on every
+  // call): an entry that is not found then may still exist.
+  bool isReadable() const {
+    if (!loaded_) load();
+    return loaded_;
+  }
   const BattleRecordEntry* findEntry(uint32_t recordId) const;
   // Every stored entry (the non-empty, packed-at-the-front ones), ascending by recordId.
   std::span<const BattleRecordEntry> entries() const;

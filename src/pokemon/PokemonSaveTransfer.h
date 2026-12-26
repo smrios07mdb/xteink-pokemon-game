@@ -28,6 +28,8 @@ namespace pokemon {
 //           then deletes .installing
 //      Both steps are idempotent, and devicePokemonService() runs this before
 //      any store is touched, so a half-finished install completes on boot.
+//      Until then PokemonStore::begin() keeps the save closed. A journal that
+//      turns out to be damaged is dropped and the backup put back instead.
 namespace save_transfer {
 
 constexpr const char* STAGING_PATH = "/.crosspoint/pokemon-transfer.part";

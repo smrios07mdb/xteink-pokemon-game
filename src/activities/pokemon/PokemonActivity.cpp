@@ -1851,11 +1851,10 @@ void PokemonActivity::finishTrainerBattle(const bool won, const bool playerAlsoF
   gymChallengeTeamProgress_ = 0;
   // A road trainer's XP comes once per battle, to the Pokemon that finished
   // it (its Pokemon only gave EVs - see finishBattleAfterWildFainted()).
-  if (won && battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount) {
-    service_.awardFixedXp(snapshot_.party[battlePartySlot_].recordId, pokemon::ROAD_TRAINER_VICTORY_XP);
-  }
+  const bool hasFinisher = battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount;
   uint8_t reward = 0;
-  if (service_.resolveTrainer(won, reward) != pokemon::ServiceStatus::Ok) {
+  const uint32_t finisherRecordId = hasFinisher ? snapshot_.party[battlePartySlot_].recordId : 0;
+  if (service_.resolveTrainer(won, reward, finisherRecordId) != pokemon::ServiceStatus::Ok) {
     showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
     return;
   }
@@ -2131,8 +2130,10 @@ void PokemonActivity::finishBattleAfterWildFainted() {
   // Award XP to whichever Pokemon is actively fighting before anything below
   // switches battleOpponent_ to the gym's next team member or clears
   // battlePartySlot_ - both branches (wild faint and one gym opponent down)
-  // reach here with the just-defeated opponent's level still valid.
-  if (battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount) {
+  // reach here with the just-defeated opponent's level still valid. A wild
+  // Pokemon's XP is saved together with its encounter, further down.
+  const bool hasFighter = battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount;
+  if (hasFighter && gymChallengeIndex_ != 0) {
     // A road trainer's Pokemon gives EVs only: its XP comes once, at the end
     // of the battle (finishTrainerBattle()).
     service_.awardBattleXp(snapshot_.party[battlePartySlot_].recordId, battleOpponent_.level,
@@ -2141,7 +2142,7 @@ void PokemonActivity::finishBattleAfterWildFainted() {
     // its pre-XP level/max HP/EVs, and the next savePlayerBattleEntry() rebuilds
     // the persisted entry from its stale moveset, silently undoing a move it
     // just learned on the level-up.
-    if (gymChallengeIndex_ != 0 && !syncBattlePlayerAfterXpAward()) return;  // refreshSnapshot() already showed the error
+    if (!syncBattlePlayerAfterXpAward()) return;  // refreshSnapshot() already showed the error
   }
   // The winning move can also have fainted the player's own active Pokemon
   // at the same time (Self-Destruct/Explosion, or a KO+recoil hit - see
@@ -2155,10 +2156,16 @@ void PokemonActivity::finishBattleAfterWildFainted() {
     return;
   }
   const uint16_t opponentSpecies = battleOpponent_.speciesId;
-  uint32_t caught = 0;
-  // The wild Pokemon fainted from the fight - nothing left to catch. Pass
-  // clears the pending encounter without creating a record, same as always.
-  service_.resolveEncounter(pokemon::EncounterChoice::Pass, caught);
+  // The wild Pokemon fainted from the fight - nothing left to catch: clears the
+  // pending encounter without creating a record, and grants the XP/EVs.
+  const pokemon::ServiceStatus finished =
+      hasFighter ? service_.finishWildKnockout(snapshot_.party[battlePartySlot_].recordId, battleOpponent_.level,
+                                               battleOpponent_.realSpeciesId())
+                 : pokemon::ServiceStatus::StorageError;
+  if (finished != pokemon::ServiceStatus::Ok) {
+    showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Menu);
+    return;
+  }
   if (!refreshSnapshot()) return;
   char line[96];
   if (playerAlsoFainted) {
@@ -3062,14 +3069,13 @@ void PokemonActivity::activate() {
       // A successful catch counts as a win too - award the same battle XP a
       // faint would have (always the wild multiplier; BattleBalls is gym-gated
       // out above, so this path is never a trainer battle).
-      if (battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount) {
-        service_.awardBattleXp(snapshot_.party[battlePartySlot_].recordId, battleOpponent_.level, false,
-                               battleOpponent_.realSpeciesId());
-      }
       const uint16_t caughtSpecies = battleOpponent_.realSpeciesId();
+      const bool hasFighter = battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount;
       uint32_t caughtRecordId = 0;
       const pokemon::ServiceStatus caughtStatus =
-          service_.resolveEncounter(pokemon::EncounterChoice::Catch, caughtRecordId, &battleOpponent_.iv);
+          hasFighter ? service_.finishWildCatch(snapshot_.party[battlePartySlot_].recordId, battleOpponent_.level,
+                                                caughtSpecies, battleOpponent_.iv, caughtRecordId)
+                     : service_.resolveEncounter(pokemon::EncounterChoice::Catch, caughtRecordId, &battleOpponent_.iv);
       if (caughtStatus == pokemon::ServiceStatus::BoxFull) {
         showMessage(tr(STR_POKEMON_BOX_FULL), Screen::Menu);
         return;

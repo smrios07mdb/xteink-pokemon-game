@@ -21,6 +21,12 @@ class PokemonIvEvStore {
   // every other method on first use (idempotent, so an explicit call is
   // only needed to force a re-read).
   void load() const;
+  // False while the files on the card could not be read (load() retries on every
+  // call): an entry that is not found then may still exist.
+  bool isReadable() const {
+    if (!loaded_) load();
+    return loaded_;
+  }
   const IvEvEntry* findEntry(uint32_t recordId) const;
   // Inserts/replaces an entry and rewrites the whole (inactive) file, then
   // flips the active pointer only after a read-back verifies it. Returns

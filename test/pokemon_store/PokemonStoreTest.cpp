@@ -959,6 +959,75 @@ void failedLegacyFilenameMigrationKeepsTheOriginalSave() {
   Storage.setFailRename(false);  // leaking this true past this test breaks every later commit() in the suite
 }
 
+// Leaves slot A with 0 minutes and slot B, the newer one, with 5.
+void writeTwoSnapshots() {
+  Storage.clear();
+  pokemon::PokemonStore store;
+  CHECK(store.begin() == pokemon::StoreBeginResult::Empty);
+  const pokemon::PokemonRecord pikachu = starterPikachu();
+  pokemon::PokemonState state{};
+  state.partyRecordIds[0] = pikachu.recordId;
+  CHECK(pokemon::markSpecies(state.seenSpecies, pikachu.speciesId));
+  CHECK(pokemon::markSpecies(state.caughtSpecies, pikachu.speciesId));
+  CHECK(store.commit(state, {pikachu.recordId, pikachu, pokemon::RecordMutationKind::Append}));
+  CHECK(store.loadState(state));
+  state.lifetimeMinutes = 5;
+  CHECK(store.commit(state));
+}
+
+// A slot that cannot be READ is not a damaged one: falling back to the older
+// slot would make the next commit overwrite the newer, intact save.
+void unreadableNewerSlotIsNeverReplacedByTheOlderOne() {
+  // From a single failed open to a card that stays unreadable for a while.
+  for (size_t failedOpens = 1; failedOpens <= 6; ++failedOpens) {
+    writeTwoSnapshots();
+    Storage.setFailNextOpens("/.crosspoint/pokemon-b.bin", failedOpens);
+    pokemon::PokemonStore store;
+    pokemon::PokemonState state{};
+    // The game opens its save again on every screen; each time it gets one, it adds a minute.
+    for (int visit = 0; visit < 4; ++visit) {
+      if (!store.isReady() && store.begin() != pokemon::StoreBeginResult::Ready) continue;
+      CHECK(store.loadState(state));
+      ++state.lifetimeMinutes;
+      store.commit(state);  // may fail while the card is unreadable; what was saved before must still stay
+    }
+    pokemon::PokemonStore reopened;
+    CHECK(reopened.begin() == pokemon::StoreBeginResult::Ready);
+    CHECK(reopened.loadState(state));
+    CHECK(state.lifetimeMinutes >= 5);
+  }
+}
+
+// A slot on a dead spot of the card must not lock the game for good.
+void permanentlyUnreadableSlotStillFallsBackInTheEnd() {
+  writeTwoSnapshots();
+  Storage.setFailNextOpens("/.crosspoint/pokemon-b.bin", SIZE_MAX);
+  pokemon::PokemonStore store;
+  int attempts = 0;
+  while (attempts < 50 && store.begin() != pokemon::StoreBeginResult::Ready) ++attempts;
+  CHECK(store.isReady());
+  pokemon::PokemonState state{};
+  CHECK(store.loadState(state));
+  CHECK(state.lifetimeMinutes == 0);
+  Storage.clear();
+}
+
+// Between a nearby transfer's install steps the live files are a mix of two
+// saves (or gone), and finishing the install replaces them: nothing may be
+// played on top in the meantime.
+void saveIsNotOpenedWhileATransferIsHalfInstalled() {
+  for (const char* pending : {"/.crosspoint/pokemon-transfer.ready", "/.crosspoint/pokemon-transfer.installing"}) {
+    writeTwoSnapshots();
+    HalFile journal = Storage.open(pending, O_WRONLY | O_CREAT | O_TRUNC);
+    journal.close();
+    pokemon::PokemonStore store;
+    CHECK(store.begin() == pokemon::StoreBeginResult::Corrupt);
+    CHECK(!store.isReady());
+    CHECK(Storage.remove(pending));
+    CHECK(store.begin() == pokemon::StoreBeginResult::Ready);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -987,5 +1056,8 @@ int main() {
   legacyFilenamesMigrateTheNewestValidSnapshot();
   failedLegacyFilenameMigrationKeepsTheOriginalSave();
   danglingEvolutionReferenceInTheLastPendingSlotIsRejected();
+  unreadableNewerSlotIsNeverReplacedByTheOlderOne();
+  permanentlyUnreadableSlotStillFallsBackInTheEnd();
+  saveIsNotOpenedWhileATransferIsHalfInstalled();
   return failures == 0 ? 0 : 1;
 }

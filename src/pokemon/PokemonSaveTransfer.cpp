@@ -62,8 +62,9 @@ bool fileCrc(const std::string& path, uint32_t& size, uint32_t& crc) {
 }
 
 // Reads exactly `size` bytes of `in` into `out` (or just checks them when
-// `out` is null), verifying their CRC on the way.
-bool copyChecked(HalFile& in, HalFile* out, const uint32_t size, const uint32_t expectedCrc) {
+// `out` is null), verifying their CRC on the way. `damaged`, when given, is set
+// if every byte could be read and written but the CRC does not match.
+bool copyChecked(HalFile& in, HalFile* out, const uint32_t size, const uint32_t expectedCrc, bool* damaged = nullptr) {
   uint32_t running = CRC_INITIAL;
   uint32_t remaining = size;
   while (remaining > 0) {
@@ -73,7 +74,9 @@ bool copyChecked(HalFile& in, HalFile* out, const uint32_t size, const uint32_t 
     if (out != nullptr && out->write(copyBuffer(), want) != want) return false;
     remaining -= static_cast<uint32_t>(want);
   }
-  return (running ^ CRC_INITIAL) == expectedCrc;
+  const bool matches = (running ^ CRC_INITIAL) == expectedCrc;
+  if (damaged != nullptr) *damaged = !matches;
+  return matches;
 }
 
 bool readTable(HalFile& file, SaveBundleHeader& header, SaveBundleParse& parse) {
@@ -108,7 +111,7 @@ bool moveLiveFilesToBackup() {
 }
 
 // Puts the backup back in place - only used if the installing journal itself
-// turns out to be unreadable, so the device is never left without a save.
+// turns out to be damaged, so the device is never left without a save.
 void restoreBackup() {
   for (uint8_t id = 0; id < SAVE_BUNDLE_FILE_COUNT; ++id) {
     const std::string backup = backupPath(id);
@@ -163,12 +166,20 @@ bool installFromJournal() {
       LOG_ERR(LOG_TAG, "Failed to create %s", temp.c_str());
       return false;
     }
-    const bool copied = copyChecked(journal, &out, entry.size, entry.crc32) && out.sync();
+    bool damaged = false;
+    const bool copied = copyChecked(journal, &out, entry.size, entry.crc32, &damaged) && out.sync();
     const bool closed = out.close();
     if (!copied || !closed || !replaceWith(temp, live)) {
       journal.close();
       removeIfPresent(temp);
       LOG_ERR(LOG_TAG, "Failed to install %s", live.c_str());
+      if (damaged) {
+        // No retry can finish this one, and each would put the files ahead of
+        // the damage back over whatever was played since: keep the old save.
+        LOG_ERR(LOG_TAG, "Install journal damaged, restoring previous save");
+        restoreBackup();
+        Storage.remove(INSTALLING_PATH);
+      }
       return false;
     }
   }

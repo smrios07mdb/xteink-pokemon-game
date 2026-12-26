@@ -11,6 +11,8 @@
 #include <cstring>
 #include <memory>
 
+#include "PokemonSaveTransfer.h"
+
 namespace pokemon {
 namespace {
 
@@ -25,6 +27,7 @@ enum class InspectionResult : uint8_t {
   Ready,
   Corrupt,
   Unsupported,
+  Unreadable,  // could not be opened or read: says nothing about the contents
 };
 
 bool readExact(FsFile& file, void* output, const size_t size) {
@@ -176,14 +179,19 @@ InspectionResult inspectSnapshot(const char* path, SnapshotHeader& outputHeader,
   FsFile file = Storage.open(path, O_RDONLY);
   if (!file) {
     LOG_ERR("PokemonStore", "Failed to open %s", path);
+    return InspectionResult::Unreadable;
+  }
+  if (file.fileSize64() < POKEMON_SNAPSHOT_HEADER_BYTES) {
+    LOG_ERR("PokemonStore", "Truncated snapshot %s", path);
+    file.close();
     return InspectionResult::Corrupt;
   }
 
   HeaderBytes headerBytes{};
   if (!readExact(file, headerBytes.data(), headerBytes.size())) {
-    LOG_ERR("PokemonStore", "Short header in %s", path);
+    LOG_ERR("PokemonStore", "Failed to read header of %s", path);
     file.close();
-    return InspectionResult::Corrupt;
+    return InspectionResult::Unreadable;
   }
   SnapshotHeader header{};
   const HeaderDecodeResult headerResult = decodeSnapshotHeader(headerBytes, header);
@@ -200,9 +208,9 @@ InspectionResult inspectSnapshot(const char* path, SnapshotHeader& outputHeader,
   StateBytes stateBytes{};
   const size_t stateSize = snapshotStateBytes(header.version);
   if (stateSize == 0 || !readExact(file, stateBytes.data(), stateSize)) {
-    LOG_ERR("PokemonStore", "Short payload in %s", path);
+    LOG_ERR("PokemonStore", "Failed to read state of %s", path);
     file.close();
-    return InspectionResult::Corrupt;
+    return stateSize == 0 ? InspectionResult::Corrupt : InspectionResult::Unreadable;
   }
   PokemonState state{};
   if (!decodeState(stateBytes.data(), stateSize, header.version, state) || state.sequence != header.sequence) {
@@ -231,8 +239,13 @@ InspectionResult inspectSnapshot(const char* path, SnapshotHeader& outputHeader,
   for (uint32_t index = 0; index < header.recordCount; ++index) {
     RecordBytes recordBytes{};
     PokemonRecord record{};
-    if (!reader.next(recordBytes) || !decodeRecord(recordBytes, record) ||
-        record.recordId <= previousRecordId || !isSpeciesMarked(state.caughtSpecies, record.speciesId)) {
+    if (!reader.next(recordBytes)) {
+      LOG_ERR("PokemonStore", "Failed to read records of %s", path);
+      file.close();
+      return InspectionResult::Unreadable;
+    }
+    if (!decodeRecord(recordBytes, record) || record.recordId <= previousRecordId ||
+        !isSpeciesMarked(state.caughtSpecies, record.speciesId)) {
       LOG_ERR("PokemonStore", "Invalid record in %s", path);
       file.close();
       return InspectionResult::Corrupt;
@@ -255,13 +268,17 @@ InspectionResult inspectSnapshot(const char* path, SnapshotHeader& outputHeader,
     requiredPartySlots |= static_cast<uint8_t>(1U << slot);
   }
   uint8_t crcBytes[POKEMON_SNAPSHOT_CRC_BYTES]{};
-  if (foundPartySlots != requiredPartySlots || foundPendingRecords != requiredPendingRecords ||
-      !readExact(file, crcBytes, sizeof(crcBytes))) {
+  if (foundPartySlots != requiredPartySlots || foundPendingRecords != requiredPendingRecords) {
     LOG_ERR("PokemonStore", "Unresolved state reference in %s", path);
     file.close();
     return InspectionResult::Corrupt;
   }
+  const bool crcRead = readExact(file, crcBytes, sizeof(crcBytes));
   file.close();
+  if (!crcRead) {
+    LOG_ERR("PokemonStore", "Failed to read CRC of %s", path);
+    return InspectionResult::Unreadable;
+  }
   if (finishSnapshotCrc32(crc) != read32(crcBytes)) {
     LOG_ERR("PokemonStore", "CRC mismatch in %s", path);
     return InspectionResult::Corrupt;
@@ -293,12 +310,32 @@ StoreBeginResult PokemonStore::begin() {
     return StoreBeginResult::Corrupt;
   }
 
+  if (Storage.exists(save_transfer::READY_PATH) || Storage.exists(save_transfer::INSTALLING_PATH)) {
+    // The live files may be a mix of two saves, and finishing the install
+    // replaces them: anything played on them until then would be lost.
+    LOG_ERR("PokemonStore", "A save transfer is waiting to be installed");
+    return StoreBeginResult::Corrupt;
+  }
+
   SnapshotHeader headerA{};
   SnapshotHeader headerB{};
   uint32_t highestA = 0;
   uint32_t highestB = 0;
   InspectionResult resultA = inspectSnapshot(STORE_PATH_A, headerA, highestA);
   InspectionResult resultB = inspectSnapshot(STORE_PATH_B, headerB, highestB);
+  // One immediate retry, so that a single hiccup goes unnoticed.
+  if (resultA == InspectionResult::Unreadable) resultA = inspectSnapshot(STORE_PATH_A, headerA, highestA);
+  if (resultB == InspectionResult::Unreadable) resultB = inspectSnapshot(STORE_PATH_B, headerB, highestB);
+  if (resultA == InspectionResult::Unreadable || resultB == InspectionResult::Unreadable) {
+    if (unreadableBegins_ < UNREADABLE_BEGIN_LIMIT) {
+      ++unreadableBegins_;
+      return StoreBeginResult::Corrupt;
+    }
+    if (resultA == InspectionResult::Unreadable) resultA = InspectionResult::Corrupt;
+    if (resultB == InspectionResult::Unreadable) resultB = InspectionResult::Corrupt;
+  } else {
+    unreadableBegins_ = 0;
+  }
   if (resultA == InspectionResult::Missing && resultB == InspectionResult::Missing) {
     SnapshotHeader legacyHeaderA{};
     SnapshotHeader legacyHeaderB{};
@@ -306,6 +343,9 @@ StoreBeginResult PokemonStore::begin() {
     uint32_t legacyHighestB = 0;
     const InspectionResult legacyResultA = inspectSnapshot(LEGACY_STORE_PATH_A, legacyHeaderA, legacyHighestA);
     const InspectionResult legacyResultB = inspectSnapshot(LEGACY_STORE_PATH_B, legacyHeaderB, legacyHighestB);
+    if (legacyResultA == InspectionResult::Unreadable || legacyResultB == InspectionResult::Unreadable) {
+      return StoreBeginResult::Corrupt;  // try again rather than migrate the older one
+    }
     if (legacyResultA == InspectionResult::Unsupported || legacyResultB == InspectionResult::Unsupported) {
       if (legacyResultA == InspectionResult::Corrupt || legacyResultB == InspectionResult::Corrupt) {
         return StoreBeginResult::Corrupt;

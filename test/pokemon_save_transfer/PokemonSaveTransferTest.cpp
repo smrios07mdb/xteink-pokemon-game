@@ -224,6 +224,54 @@ void unreadableJournalRestoresTheOldSave() {
   CHECK(!Storage.exists(live("pokemon-hof-a.bin").c_str()));
 }
 
+// Same, but the damage is in one of the bundled files, not in the table: the
+// install can never finish, so it must give up instead of putting the files
+// ahead of the damage back on every start.
+void damagedFileInTheJournalRestoresTheOldSave() {
+  Storage.clear();
+  putSenderSave();
+  const Bytes bundle = buildBundle();
+
+  Storage.clear();
+  putReceiverSave();
+  put(st::STAGING_PATH, bundle);
+  pokemon::SaveBundleHeader header;
+  CHECK(st::verifyStagedBundle(header) == st::VerifyResult::Ok);
+  CHECK(st::commitStagedBundle());
+  Storage.setByte(st::READY_PATH, bundle.size() - 10, 0xEE);  // inside the last file, after the check
+
+  CHECK(!st::applyPendingSaveTransfer());
+  CHECK(!Storage.exists(st::INSTALLING_PATH));
+  CHECK(get(live("pokemon-a.bin")) == pattern(4000, 9));
+  CHECK(get(live("pokemon-b.bin")) == pattern(4000, 10));
+  CHECK(get(live("pokemon-ivev-a.bin")) == pattern(900, 11));
+  CHECK(!Storage.exists(live("pokemon-battle-b.bin").c_str()));
+  CHECK(!Storage.exists(live("pokemon-hof-a.bin").c_str()));
+  CHECK(!Storage.exists(live("pokemon-hof-a.bin.tmp").c_str()));
+
+  // The next start has nothing left to install over what is played from here.
+  put(live("pokemon-a.bin"), pattern(4000, 42));
+  CHECK(st::applyPendingSaveTransfer());
+  CHECK(get(live("pokemon-a.bin")) == pattern(4000, 42));
+}
+
+// A read that fails says nothing about the journal: it stays for a retry.
+void unreadableCardKeepsTheJournalForTheNextRun() {
+  Storage.clear();
+  putSenderSave();
+  const Bytes bundle = buildBundle();
+
+  Storage.clear();
+  putReceiverSave();
+  put(st::READY_PATH, bundle);
+  Storage.setFailRead(true);
+  CHECK(!st::applyPendingSaveTransfer());
+  Storage.setFailRead(false);
+  CHECK(Storage.exists(st::INSTALLING_PATH));
+  CHECK(st::applyPendingSaveTransfer());
+  checkSenderSaveInstalled();
+}
+
 void movingTheSaveLeavesItOnlyInTheBackup() {
   Storage.clear();
   putSenderSave();
@@ -245,6 +293,8 @@ int main() {
   corruptOrNewerBundlesAreRejected();
   interruptedInstallFinishesOnTheNextRun();
   unreadableJournalRestoresTheOldSave();
+  damagedFileInTheJournalRestoresTheOldSave();
+  unreadableCardKeepsTheJournalForTheNextRun();
   movingTheSaveLeavesItOnlyInTheBackup();
   if (failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", failures);

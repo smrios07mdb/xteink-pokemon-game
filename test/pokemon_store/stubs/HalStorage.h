@@ -86,6 +86,8 @@ class HalStorage {
     failRemove_ = false;
     failRename_ = false;
     failRead_ = false;
+    failOpenPath_.clear();
+    failOpenCount_ = 0;
     corruptNextWritePath_.clear();
     corruptNextWriteOffset_ = 0;
   }
@@ -103,6 +105,12 @@ class HalStorage {
   void setFailRemove(const bool fail) { failRemove_ = fail; }
   void setFailRename(const bool fail) { failRename_ = fail; }
   void setFailRead(const bool fail) { failRead_ = fail; }
+  // The next `count` read-only opens of `path` fail, then it opens normally
+  // again: a card hiccup, with the file itself intact.
+  void setFailNextOpens(const char* path, const size_t count) {
+    failOpenPath_ = path;
+    failOpenCount_ = count;
+  }
   void setByte(const char* path, const size_t offset, const uint8_t value) {
     auto found = files_.find(path);
     if (found != files_.end() && offset < found->second.size()) found->second[offset] = value;
@@ -135,6 +143,10 @@ class HalStorage {
     if (openCounts_[key] != 0) return {};
     const bool writable = (flags & (O_WRONLY | O_RDWR)) != 0;
     if (writable && failWritableOpen_) return {};
+    if (!writable && failOpenCount_ != 0 && failOpenPath_ == key) {
+      --failOpenCount_;
+      return {};
+    }
     auto found = files_.find(key);
     if (found == files_.end()) {
       if ((flags & O_CREAT) == 0) return {};
@@ -169,6 +181,8 @@ class HalStorage {
   bool failRemove_ = false;
   bool failRename_ = false;
   bool failRead_ = false;
+  std::string failOpenPath_{};
+  size_t failOpenCount_ = 0;
   std::string corruptNextWritePath_{};
   size_t corruptNextWriteOffset_ = 0;
 
