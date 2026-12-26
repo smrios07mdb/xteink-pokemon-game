@@ -305,6 +305,10 @@ the journal to `pokemon-transfer.installing`, writes each file as
 `<name>.tmp` and renames it into place, then deletes the journal. A leftover
 `.ready`/`.installing` is finished the next time the Pokémon game loads; a
 leftover `.part` is unverified and ignored (overwritten by the next transfer).
+While a `.ready`/`.installing` is there the game keeps its save closed, since
+the live files may be a mix of two saves. If a file in the journal turns out to
+be damaged, the previous save is put back from the backup and the journal is
+deleted.
 
 ## `/pokemon/`
 
