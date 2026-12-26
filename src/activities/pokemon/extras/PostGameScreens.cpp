@@ -262,13 +262,13 @@ void PokemonActivity::finishTowerBattle(const bool won, const bool playerAlsoFai
   if (won) {
     // XP like a gym: battleVictoryXp for each of the trainer's Pokemon, to
     // the one that finished the battle (road-trainer faints gave EVs only).
-    if (battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount) {
-      const uint32_t xp = teamVictoryXp({beaten.members.data(), beaten.count});
-      if (xp > 0) service_.awardFixedXp(snapshot_.party[battlePartySlot_].recordId, xp);
-    }
+    // The service pays it only once the win itself is saved.
+    const bool hasFighter = battlePartySlot_ >= 0 && battlePartySlot_ < snapshot_.partyCount;
+    const uint32_t recordId = hasFighter ? snapshot_.party[battlePartySlot_].recordId : 0;
+    const uint32_t xp = teamVictoryXp({beaten.members.data(), beaten.count});  // 0 without a fighter
     pokemon::extras::TowerWin win{};
     uint8_t reward = 0;
-    if (service_.noteExtrasTowerWin(win, reward) != pokemon::ServiceStatus::Ok) {
+    if (service_.noteExtrasTowerWin(recordId, xp, win, reward) != pokemon::ServiceStatus::Ok) {
       showMessage(tr(STR_POKEMON_SAVE_ERROR), Screen::Tower);
       return;
     }

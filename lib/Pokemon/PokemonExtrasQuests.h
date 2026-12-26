@@ -103,7 +103,8 @@ bool grantQuestItem(PokemonState& mainState, uint8_t itemId);
 // Call at every credit with the credited minutes (Kindle minutes included) and
 // on Pokemon menu open with minutes = 0. In order:
 //   1. no set yet: choose one;
-//   2. valid clock and the set is not today's: rotate;
+//   2. valid clock and the set is not today's: rotate (a clockless set that
+//      still holds today's quests is today's: progress and rewards kept);
 //   3. reading quests advance by `minutes`;
 //   4. no valid clock: the clockless counter advances by `minutes`; at
 //      QUEST_CLOCKLESS_ROTATION_MINUTES the set rotates (a day set seen

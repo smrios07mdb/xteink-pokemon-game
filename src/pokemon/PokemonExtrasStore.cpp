@@ -42,6 +42,19 @@ bool sequenceIsNewer(const uint32_t candidate, const uint32_t current) {
   return candidate != current && candidate - current < 0x80000000U;
 }
 
+// Byte-for-byte read-back, like PokemonIvEvStore::writeState().
+bool fileHolds(const char* path, const uint8_t* expected, const size_t size) {
+  FsFile file = Storage.open(path, O_RDONLY);
+  bool same = false;
+  if (file && file.fileSize64() == size) {
+    std::unique_ptr<extras::ExtrasFileBytes> readBack(new (std::nothrow) extras::ExtrasFileBytes());
+    same = readBack != nullptr && readExact(file, readBack->data(), size) &&
+           std::memcmp(readBack->data(), expected, size) == 0;
+  }
+  const bool closeOk = !file || file.close();
+  return same && closeOk;
+}
+
 // Deletes both slot files. Used only by resetProgress() when the files could
 // not be read: a deliberate wipe must not be skipped, but it must not write
 // over files it cannot inspect either (same as PokemonIvEvStore::reset()).
@@ -227,16 +240,9 @@ bool PokemonExtrasStore::commit(const extras::ExtrasState& state) {
     return false;
   }
 
-  // Byte-for-byte read-back, like PokemonIvEvStore::writeState().
-  FsFile verifyFile = Storage.open(destinationPath, O_RDONLY);
-  bool verifiedOk = false;
-  if (verifyFile && verifyFile.fileSize64() == size) {
-    std::unique_ptr<extras::ExtrasFileBytes> readBack(new (std::nothrow) extras::ExtrasFileBytes());
-    verifiedOk = readBack != nullptr && readExact(verifyFile, readBack->data(), size) &&
-                 std::memcmp(readBack->data(), bytes->data(), size) == 0;
-  }
-  const bool verifyCloseOk = !verifyFile || verifyFile.close();
-  if (!verifiedOk || !verifyCloseOk) {
+  // One immediate retry: a good file reported as failed would be the newest one
+  // after a restart, with the reward or pass it took out never handed over.
+  if (!fileHolds(destinationPath, bytes->data(), size) && !fileHolds(destinationPath, bytes->data(), size)) {
     LOG_ERR("PokemonExtrasStore", "Inactive extras slot verification failed");
     return false;
   }

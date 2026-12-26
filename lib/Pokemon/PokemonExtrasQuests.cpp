@@ -84,6 +84,17 @@ std::array<QuestKind, DAILY_QUEST_SLOTS> clocklessSet(ExtrasState& state, const 
   return chooseQuestSet(randomBelow(state, UINT32_MAX), eggHeld);
 }
 
+// True when the installed set is the one `day` gives, with or without an egg held.
+bool isSetOfDay(const ExtrasState& state, const uint32_t day) {
+  for (const bool eggHeld : {false, true}) {
+    const auto set = chooseQuestSet(questSeedForDay(day), eggHeld);
+    bool same = true;
+    for (uint8_t slot = 0; slot < DAILY_QUEST_SLOTS; ++slot) same = same && questKindAt(state, slot) == set[slot];
+    if (same) return true;
+  }
+  return false;
+}
+
 // Adds `amount` to every quest of `kind` (at most one, no duplicates) and
 // returns the slot bits that just became done.
 uint8_t advance(ExtrasState& state, const QuestKind kind, const uint32_t amount) {
@@ -235,7 +246,11 @@ bool updateDailyQuests(ExtrasState& state, const QuestClock& clock, const bool e
 
   if (clock.clockValid) {
     const uint32_t today = clock.todayIndex & ~QUEST_CLOCKLESS_ANCHOR_BIT;
-    if (!hasQuestSet(state) || state.questDayAnchor != today) {
+    if (isClocklessAnchor(state.questDayAnchor) && hasQuestSet(state) && isSetOfDay(state, today)) {
+      // The clock was lost and is back on the same day: installing the same
+      // quests afresh would pay their rewards a second time.
+      state.questDayAnchor = today;
+    } else if (!hasQuestSet(state) || state.questDayAnchor != today) {
       rotate(state, chooseQuestSet(questSeedForDay(today), eggHeld), today, expiredRewards);
     }
     advance(state, QuestKind::Read20, minutes);

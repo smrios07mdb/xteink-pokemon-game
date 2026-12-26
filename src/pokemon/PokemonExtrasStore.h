@@ -35,6 +35,10 @@ class PokemonExtrasStore {
   // other methods on first use; call it again to force a re-read.
   void load();
 
+  // False while the files on the card could not be read: state() is then only
+  // the defaults, and must not be changed and committed. The next call retries.
+  bool readable() { return ensureLoaded(); }
+
   // The current state (defaults until a valid file is read).
   const extras::ExtrasState& state();
   bool isFeatureEnabled(extras::Feature feature);

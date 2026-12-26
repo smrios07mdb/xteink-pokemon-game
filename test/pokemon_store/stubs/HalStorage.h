@@ -111,6 +111,7 @@ class HalStorage {
     failRead_ = false;
     failOpenPath_.clear();
     failOpenCount_ = 0;
+    failOpenSkip_ = 0;
     corruptNextWritePath_.clear();
     corruptNextWriteOffset_ = 0;
   }
@@ -134,11 +135,15 @@ class HalStorage {
   struct PowerCut {};
   void setPowerCutOnRenameFrom(const char* path) { powerCutRenameFrom_ = path; }
   // The next `count` read-only opens of `path` fail, then it opens normally
-  // again: a card hiccup, with the file itself intact.
-  void setFailNextOpens(const char* path, const size_t count) {
+  // again: a card hiccup, with the file itself intact. The first `skip` of them
+  // still work.
+  void setFailNextOpens(const char* path, const size_t count, const size_t skip = 0) {
     failOpenPath_ = path;
     failOpenCount_ = count;
+    failOpenSkip_ = skip;
   }
+  // Some of the opens armed above have not happened yet.
+  bool failOpensPending() const { return failOpenCount_ != 0; }
   void setByte(const char* path, const size_t offset, const uint8_t value) {
     auto found = files_.find(path);
     if (found != files_.end() && offset < found->second.size()) found->second[offset] = value;
@@ -224,8 +229,11 @@ class HalStorage {
     const bool writable = (flags & (O_WRONLY | O_RDWR)) != 0;
     if (writable && failWritableOpen_) return {};
     if (!writable && failOpenCount_ != 0 && failOpenPath_ == key) {
-      --failOpenCount_;
-      return {};
+      if (failOpenSkip_ == 0) {
+        --failOpenCount_;
+        return {};
+      }
+      --failOpenSkip_;
     }
     auto found = files_.find(key);
     if (found == files_.end()) {
@@ -306,6 +314,7 @@ class HalStorage {
   std::string powerCutRenameFrom_{};
   std::string failOpenPath_{};
   size_t failOpenCount_ = 0;
+  size_t failOpenSkip_ = 0;
   std::string corruptNextWritePath_{};
   size_t corruptNextWriteOffset_ = 0;
 

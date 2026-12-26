@@ -66,6 +66,22 @@ target_link_libraries(PokemonExtrasCompatTest PRIVATE
 
 add_test(NAME PokemonExtrasCompatTest COMMAND PokemonExtrasCompatTest)
 
+# Eggs, quests, streaks and the Battle Tower through misreads, half-finished saves and a lost clock.
+add_executable(PokemonExtrasProgressTest PokemonExtrasProgressTest.cpp ${POKEMON_EXTRAS_COMPAT_SOURCES})
+add_dependencies(PokemonExtrasProgressTest PokemonServiceTest)
+target_include_directories(PokemonExtrasProgressTest PRIVATE
+  "${REPO_ROOT}/test/pokemon_store/stubs"
+  "${POKEMON_EXTRAS_COMPAT_GENERATED_DIR}"
+  "${REPO_ROOT}/src"
+)
+target_compile_definitions(PokemonExtrasProgressTest PRIVATE
+  CROSSINK_ENABLE_POKEMON=1
+  CROSSINK_POKEMON_EXTRAS=1
+  POKEMON_SERVICE_HOST_TEST=1
+)
+target_link_libraries(PokemonExtrasProgressTest PRIVATE crosspoint_test_common)
+add_test(NAME PokemonExtrasProgressTest COMMAND PokemonExtrasProgressTest)
+
 # Milestone gate helper, not a test (see the header of the .cpp).
 add_executable(PokemonExtrasGateDump PokemonExtrasGateDump.cpp ${POKEMON_EXTRAS_COMPAT_SOURCES})
 add_dependencies(PokemonExtrasGateDump PokemonServiceTest)

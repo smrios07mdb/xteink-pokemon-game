@@ -955,7 +955,7 @@ void runM5Operations(const bool fixture) {
   for (uint16_t expected = 1; expected <= 5; ++expected) {
     extras::TowerWin win{};
     uint8_t reward = 0;
-    CHECK(service.noteExtrasTowerWin(win, reward) == ServiceStatus::Ok);
+    CHECK(service.noteExtrasTowerWin(0, 0, win, reward) == ServiceStatus::Ok);
     CHECK(win.wins == expected);
     CHECK(win.rewardDue == (expected == 5));
     const uint32_t bagNow = bagTotal(stateNow());

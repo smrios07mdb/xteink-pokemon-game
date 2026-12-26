@@ -194,6 +194,20 @@ void clockLostKeepsTheDaySetThenClockBackRotates() {
   CHECK(state.questDayAnchor == TODAY && state.questProgress[0] == 0);
 }
 
+void clockLostAndBackOnTheSameDayKeepsWhatWasDone() {
+  for (const bool eggAtFirst : {false, true}) {
+    ExtrasState state{};
+    QuestRewards expired{};
+    updateDailyQuests(state, clockOn(), eggAtFirst, 0, expired);
+    state.questDoneMask = QUEST_SLOT_MASK;
+    CHECK(takeQuestRewards(state).count == 4);
+    updateDailyQuests(state, clockOff(), false, 10, expired);
+    updateDailyQuests(state, clockOn(), false, 0, expired);  // the egg may have hatched since
+    CHECK(state.questDayAnchor == TODAY && state.questDoneMask == QUEST_SLOT_MASK);
+    CHECK(questRewardsReadyMask(state) == 0 && expired.count == 0);
+  }
+}
+
 void toggleOffDoesNothing() {
   ExtrasState state = stateWith(QuestKind::WinWild, QuestKind::CatchAny, QuestKind::LevelUp);
   setFeatureEnabled(state, Feature::DailyQuests, false);
@@ -293,6 +307,7 @@ int main() {
   allThreeDoneAutoGrantsTheBonusAtRotation();
   noClockRotatesEvery120Minutes();
   clockLostKeepsTheDaySetThenClockBackRotates();
+  clockLostAndBackOnTheSameDayKeepsWhatWasDone();
   toggleOffDoesNothing();
   eachEventAdvancesTheRightQuest();
   rewardsAreGrantedOnce();
